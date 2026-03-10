@@ -10,6 +10,7 @@ import path from "node:path"
 import z from "zod"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
+import { MCP } from "@/mcp"
 import { Plugin } from "@/plugin"
 import { Provider } from "@/provider/provider"
 import { ModelID, ProviderID } from "@/provider/schema"
@@ -266,6 +267,11 @@ const modelsFixture = Filesystem.readJson<Record<string, ModelsDev.Provider>>(
   path.join(import.meta.dir, "../tool/fixtures/models-api.json"),
 )
 
+const mcp = Layer.mock(MCP.Service)({
+  status: () => Effect.succeed({}),
+  serverInstructions: () => Effect.succeed({}),
+})
+
 function recordedNativeLLMLayer(scenario: RecordedScenario) {
   const auth = authLayer(scenario)
   const provider = Provider.layer.pipe(
@@ -299,6 +305,7 @@ function recordedNativeLLMLayer(scenario: RecordedScenario) {
     LLM.layer.pipe(
       Layer.provide(auth),
       Layer.provide(Config.defaultLayer),
+      Layer.provide(mcp),
       Layer.provide(provider),
       Layer.provide(Plugin.defaultLayer),
       Layer.provide(recordedClient),

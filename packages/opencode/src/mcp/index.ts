@@ -223,6 +223,7 @@ interface CreateResult {
   mcpClient?: MCPClient
   status: Status
   defs?: MCPToolDef[]
+  instructions?: string
 }
 
 interface AuthResult {
@@ -238,11 +239,13 @@ interface State {
   status: Record<string, Status>
   clients: Record<string, MCPClient>
   defs: Record<string, MCPToolDef[]>
+  serverInstructions: Record<string, string>
 }
 
 export interface Interface {
   readonly status: () => Effect.Effect<Record<string, Status>>
   readonly clients: () => Effect.Effect<Record<string, MCPClient>>
+  readonly serverInstructions: () => Effect.Effect<Record<string, string>>
   readonly tools: () => Effect.Effect<Record<string, Tool>>
   readonly prompts: () => Effect.Effect<Record<string, PromptInfo & { client: string }>>
   readonly resources: () => Effect.Effect<Record<string, ResourceInfo & { client: string }>>
@@ -477,8 +480,11 @@ export const layer = Layer.effect(
         return { status: { status: "failed", error: "Failed to get tools" } } satisfies CreateResult
       }
 
+      const instructions =
+        (mcpClient as MCPClient & { getInstructions?: () => string | undefined }).getInstructions?.()?.trim() ||
+        undefined
       log.info("create() successfully created client", { key, toolCount: listed.length })
-      return { mcpClient, status, defs: listed } satisfies CreateResult
+      return { mcpClient, status, defs: listed, instructions } satisfies CreateResult
     })
     const cfgSvc = yield* Config.Service
 
@@ -530,6 +536,7 @@ export const layer = Layer.effect(
           status: {},
           clients: {},
           defs: {},
+          serverInstructions: {},
         }
 
         yield* Effect.forEach(
@@ -553,6 +560,7 @@ export const layer = Layer.effect(
               if (result.mcpClient) {
                 s.clients[key] = result.mcpClient
                 s.defs[key] = result.defs!
+                if (result.instructions) s.serverInstructions[key] = result.instructions
                 watch(s, key, result.mcpClient, bridge, mcp.timeout)
               }
             }),
@@ -589,6 +597,7 @@ export const layer = Layer.effect(
     function closeClient(s: State, name: string) {
       const client = s.clients[name]
       delete s.defs[name]
+      delete s.serverInstructions[name]
       if (!client) return Effect.void
       return Effect.tryPromise(() => client.close()).pipe(Effect.ignore)
     }
@@ -598,6 +607,7 @@ export const layer = Layer.effect(
       name: string,
       client: MCPClient,
       listed: MCPToolDef[],
+      instructions?: string,
       timeout?: number,
     ) {
       const bridge = yield* EffectBridge.make()
@@ -605,6 +615,7 @@ export const layer = Layer.effect(
       s.status[name] = { status: "connected" }
       s.clients[name] = client
       s.defs[name] = listed
+      if (instructions) s.serverInstructions[name] = instructions
       watch(s, name, client, bridge, timeout)
       return s.status[name]
     })
@@ -633,6 +644,11 @@ export const layer = Layer.effect(
       return s.clients
     })
 
+    const serverInstructions = Effect.fn("MCP.serverInstructions")(function* () {
+      const s = yield* InstanceState.get(state)
+      return s.serverInstructions
+    })
+
     const createAndStore = Effect.fn("MCP.createAndStore")(function* (name: string, mcp: ConfigMCP.Info) {
       const s = yield* InstanceState.get(state)
       const result = yield* create(name, mcp)
@@ -644,7 +660,7 @@ export const layer = Layer.effect(
         return result.status
       }
 
-      return yield* storeClient(s, name, result.mcpClient, result.defs!, mcp.timeout)
+      return yield* storeClient(s, name, result.mcpClient, result.defs!, result.instructions, mcp.timeout)
     })
 
     const add = Effect.fn("MCP.add")(function* (name: string, mcp: ConfigMCP.Info) {
@@ -853,9 +869,12 @@ export const layer = Layer.effect(
           return { status: "failed", error: "Failed to get tools" } as Status
         }
 
+        const instructions =
+          (client as MCPClient & { getInstructions?: () => string | undefined }).getInstructions?.()?.trim() ||
+          undefined
         const s = yield* InstanceState.get(state)
         yield* auth.clearOAuthState(mcpName)
-        return yield* storeClient(s, mcpName, client, listed, mcpConfig.timeout)
+        return yield* storeClient(s, mcpName, client, listed, instructions, mcpConfig.timeout)
       }
 
       log.info("opening browser for oauth", { mcpName, url: result.authorizationUrl, state: result.oauthState })
@@ -947,6 +966,7 @@ export const layer = Layer.effect(
     return Service.of({
       status,
       clients,
+      serverInstructions,
       tools,
       prompts,
       resources,
