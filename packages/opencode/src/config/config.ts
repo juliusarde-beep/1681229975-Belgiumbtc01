@@ -43,6 +43,7 @@ import { ConfigServer } from "./server"
 import { ConfigSkills } from "./skills"
 import { ConfigVariable } from "./variable"
 import { Npm } from "@opencode-ai/core/npm"
+import { Glob } from "@opencode-ai/shared/util/glob"
 
 const log = Log.create({ service: "config" })
 
@@ -386,6 +387,19 @@ export const layer = Layer.effect(
       return yield* loadConfig(text, { path: filepath })
     })
 
+    const loadConfigDir = Effect.fnUntraced(function* (dir: string) {
+      const cfg = path.join(dir, "config.d")
+      if (!existsSync(cfg)) return [] as string[]
+      return (
+        yield* Effect.promise(() =>
+          Glob.scan("*.{json,jsonc}", {
+            cwd: cfg,
+            absolute: true,
+          }),
+        )
+      ).sort()
+    })
+
     const loadGlobal = Effect.fnUntraced(function* () {
       let result: Info = pipe(
         {},
@@ -510,6 +524,9 @@ export const layer = Layer.effect(
 
         const global = yield* getGlobal()
         yield* merge(Global.Path.config, global, "global")
+        for (const file of yield* loadConfigDir(Global.Path.config)) {
+          yield* merge(file, yield* loadFile(file), "global")
+        }
 
         if (Flag.OPENCODE_CONFIG) {
           yield* merge(Flag.OPENCODE_CONFIG, yield* loadFile(Flag.OPENCODE_CONFIG))
@@ -540,6 +557,12 @@ export const layer = Layer.effect(
               const source = path.join(dir, file)
               log.debug(`loading config from ${source}`)
               yield* merge(source, yield* loadFile(source))
+              result.agent ??= {}
+              result.mode ??= {}
+              result.plugin ??= []
+            }
+            for (const file of yield* loadConfigDir(dir)) {
+              yield* merge(file, yield* loadFile(file))
               result.agent ??= {}
               result.mode ??= {}
               result.plugin ??= []
