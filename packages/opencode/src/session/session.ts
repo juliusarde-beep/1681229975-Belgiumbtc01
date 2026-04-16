@@ -419,27 +419,34 @@ export const getUsage = (input: { model: Provider.Model; usage: Usage; metadata?
   }
 
   const contextTokens = inputTokens
-  const costInfo =
-    input.model.cost?.tiers
-      ?.filter((item) => item.tier.type === "context" && contextTokens > item.tier.size)
-      .sort((a, b) => b.tier.size - a.tier.size)[0] ??
-    (input.model.cost?.experimentalOver200K && contextTokens > 200_000
-      ? input.model.cost.experimentalOver200K
-      : input.model.cost)
-  return {
-    cost: safe(
-      new Decimal(0)
-        .add(new Decimal(tokens.input).mul(costInfo?.input ?? 0).div(1_000_000))
-        .add(new Decimal(tokens.output).mul(costInfo?.output ?? 0).div(1_000_000))
-        .add(new Decimal(tokens.cache.read).mul(costInfo?.cache?.read ?? 0).div(1_000_000))
-        .add(new Decimal(tokens.cache.write).mul(costInfo?.cache?.write ?? 0).div(1_000_000))
-        // TODO: update models.dev to have better pricing model, for now:
-        // charge reasoning tokens at the same rate as output tokens
-        .add(new Decimal(tokens.reasoning).mul(costInfo?.output ?? 0).div(1_000_000))
-        .toNumber(),
-    ),
-    tokens,
-  }
+   const costInfo =
+     input.model.cost?.tiers
+       ?.filter((item) => item.tier.type === "context" && contextTokens > item.tier.size)
+       .sort((a, b) => b.tier.size - a.tier.size)[0] ??
+     (input.model.cost?.experimentalOver200K && contextTokens > 200_000
+       ? input.model.cost.experimentalOver200K
+       : input.model.cost)
+   const result = {
+     cost: safe(
+       new Decimal(0)
+         .add(new Decimal(tokens.input).mul(costInfo?.input ?? 0).div(1_000_000))
+         .add(new Decimal(tokens.output).mul(costInfo?.output ?? 0).div(1_000_000))
+         .add(new Decimal(tokens.cache.read).mul(costInfo?.cache?.read ?? 0).div(1_000_000))
+         .add(new Decimal(tokens.cache.write).mul(costInfo?.cache?.write ?? 0).div(1_000_000))
+         // TODO: update models.dev to have better pricing model, for now:
+         // charge reasoning tokens at the same rate as output tokens
+         .add(new Decimal(tokens.reasoning).mul(costInfo?.output ?? 0).div(1_000_000))
+         .toNumber(),
+     ),
+     tokens,
+   }
+   log.info("usage", {
+     input: tokens.input,
+     output: tokens.output,
+     cache_write: tokens.cache.write,
+     cache_read: tokens.cache.read,
+   })
+   return result
 }
 
 export class BusyError extends Schema.TaggedErrorClass<BusyError>()("SessionBusyError", {
