@@ -61,7 +61,13 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
       const limit = Number(url.searchParams.get("limit") ?? 80)
       const before = url.searchParams.get("before") ?? undefined
       const pageData = config.pageMessages(messagesMatch[1], limit, before)
-      return json(route, pageData.items, pageData.cursor ? { "x-next-cursor": pageData.cursor } : undefined)
+      if (!pageData.cursor) return json(route, pageData.items)
+      const next = new URL(url)
+      next.searchParams.delete("after")
+      next.searchParams.delete("oldest")
+      next.searchParams.set("limit", limit.toString())
+      next.searchParams.set("before", pageData.cursor)
+      return json(route, pageData.items, { Link: `<${next.toString()}>; rel="prev"` })
     }
 
     return json(route, {})
@@ -74,7 +80,7 @@ function json(route: Route, body: unknown, headers?: Record<string, string>) {
     contentType: "application/json",
     headers: {
       "access-control-allow-origin": "*",
-      "access-control-expose-headers": "x-next-cursor",
+      "access-control-expose-headers": "Link",
       ...headers,
     },
     body: JSON.stringify(body ?? null),
