@@ -11,13 +11,23 @@ import os from "os"
 import { Config } from "@/config/config"
 import { Global } from "@opencode-ai/core/global"
 import { Plugin } from "../../plugin"
-import type { Hooks } from "@opencode-ai/plugin"
+import type { AuthOAuthFollowup, Hooks } from "@opencode-ai/plugin"
 import { Process } from "@/util/process"
 import { errorMessage } from "@/util/error"
 import { text } from "node:stream/consumers"
 import { Effect, Option } from "effect"
 
 type PluginAuth = NonNullable<Hooks["auth"]>
+type AuthSuccessResult =
+  | ({ type: "success"; provider?: string } & {
+      refresh: string
+      access: string
+      expires: number
+      usage?: string
+      enterpriseUrl?: string
+      accountId?: string
+    })
+  | ({ type: "success"; provider?: string } & { key: string; metadata?: Record<string, string> })
 
 const promptValue = <Value>(value: Option.Option<Value>) => {
   if (Option.isNone(value)) return Effect.die(new UI.CancelledError())
@@ -29,11 +39,139 @@ const put = Effect.fn("Cli.providers.put")(function* (key: string, info: Auth.In
   yield* Effect.orDie(auth.set(key, info))
 })
 
+const get = Effect.fn("Cli.providers.get")(function* (key: string) {
+  const auth = yield* Auth.Service
+  return yield* Effect.orDie(auth.get(key))
+})
+
 const cliTry = <Value>(message: string, fn: () => PromiseLike<Value>) =>
   Effect.tryPromise({
     try: fn,
     catch: (error) => new CliError({ message: message + errorMessage(error) }),
   })
+
+const saveAuthResult = Effect.fn("Cli.providers.saveAuthResult")(function* (
+  provider: string,
+  result: AuthSuccessResult,
+) {
+  const saveProvider = result.provider ?? provider
+  if ("refresh" in result) {
+    const { type: _, provider: __, refresh, access, expires, ...extraFields } = result
+    yield* put(saveProvider, {
+      type: "oauth",
+      refresh,
+      access,
+      expires,
+      ...extraFields,
+    })
+  }
+  if ("key" in result) {
+    yield* put(saveProvider, {
+      type: "api",
+      key: result.key,
+      ...(result.metadata ? { metadata: result.metadata } : {}),
+    })
+  }
+  return saveProvider
+})
+
+const saveAuthFollowup = Effect.fn("Cli.providers.saveAuthFollowup")(function* (
+  provider: string,
+  result: {
+    type: "success"
+    provider?: string
+    auth:
+      | {
+          type: "oauth"
+          refresh?: string
+          access?: string
+          expires?: number
+          usage?: string
+          enterpriseUrl?: string
+          accountId?: string
+        }
+      | { type: "api"; key: string }
+  },
+) {
+  const saveProvider = result.provider ?? provider
+  if (result.auth.type === "api") {
+    yield* put(saveProvider, {
+      type: "api",
+      key: result.auth.key,
+    })
+    return
+  }
+
+  const existing = yield* get(saveProvider)
+  const current = existing?.type === "oauth" ? existing : undefined
+  const refresh = result.auth.refresh ?? current?.refresh
+  const access = result.auth.access ?? current?.access
+  const expires = result.auth.expires ?? current?.expires
+  if (refresh === undefined || access === undefined || expires === undefined) {
+    return yield* fail("Missing base OAuth auth for follow-up save")
+  }
+
+  yield* put(saveProvider, {
+    type: "oauth",
+    refresh,
+    access,
+    expires,
+    ...(current?.usage ? { usage: current.usage } : {}),
+    ...(current?.accountId ? { accountId: current.accountId } : {}),
+    ...(current?.enterpriseUrl ? { enterpriseUrl: current.enterpriseUrl } : {}),
+    ...(result.auth.usage ? { usage: result.auth.usage } : {}),
+    ...(result.auth.accountId ? { accountId: result.auth.accountId } : {}),
+    ...(result.auth.enterpriseUrl ? { enterpriseUrl: result.auth.enterpriseUrl } : {}),
+  })
+})
+
+const runOAuthFollowup = Effect.fn("Cli.providers.oauthFollowup")(function* (
+  provider: string,
+  authorize: { followup?: { message: string; authorize(): Promise<AuthOAuthFollowup | null> } },
+) {
+  if (!authorize.followup) return
+  const enable = yield* promptValue(yield* Prompt.confirm({ message: authorize.followup.message, initialValue: false }))
+  if (!enable) return
+
+  const followup = yield* cliTry("Failed to authorize usage tracking: ", () => authorize.followup!.authorize())
+  if (!followup) {
+    yield* Prompt.log.warn("Usage tracking authorization is unavailable right now")
+    return
+  }
+
+  if (followup.url) {
+    yield* Prompt.log.info("Go to: " + followup.url)
+  }
+  if (followup.instructions) {
+    yield* Prompt.log.info(followup.instructions)
+  }
+
+  if (followup.method === "auto") {
+    const spinner = Prompt.spinner()
+    yield* spinner.start("Waiting for usage tracking authorization...")
+    const result = yield* cliTry("Failed to authorize usage tracking: ", () => followup.callback())
+    if (result.type === "failed") {
+      yield* spinner.stop("Usage tracking was not enabled", 1)
+      return
+    }
+    yield* saveAuthFollowup(provider, result)
+    yield* spinner.stop("Usage tracking enabled")
+    return
+  }
+
+  const code = yield* Prompt.text({
+    message: "Paste the authorization code here: ",
+    validate: (x) => (x && x.length > 0 ? undefined : "Required"),
+  })
+  const authorizationCode = yield* promptValue(code)
+  const result = yield* cliTry("Failed to authorize usage tracking: ", () => followup.callback(authorizationCode))
+  if (result.type === "failed") {
+    yield* Prompt.log.warn("Usage tracking was not enabled")
+    return
+  }
+  yield* saveAuthFollowup(provider, result)
+  yield* Prompt.log.success("Usage tracking enabled")
+})
 
 const handlePluginAuth = Effect.fn("Cli.providers.pluginAuth")(function* (
   plugin: { auth: PluginAuth },
@@ -109,25 +247,9 @@ const handlePluginAuth = Effect.fn("Cli.providers.pluginAuth")(function* (
         yield* spinner.stop("Failed to authorize", 1)
       }
       if (result.type === "success") {
-        const saveProvider = result.provider ?? provider
-        if ("refresh" in result) {
-          const { type: _, provider: __, refresh, access, expires, ...extraFields } = result
-          yield* put(saveProvider, {
-            type: "oauth",
-            refresh,
-            access,
-            expires,
-            ...extraFields,
-          })
-        }
-        if ("key" in result) {
-          yield* put(saveProvider, {
-            type: "api",
-            key: result.key,
-            ...(result.metadata ? { metadata: result.metadata } : {}),
-          })
-        }
+        const saveProvider = yield* saveAuthResult(provider, result)
         yield* spinner.stop("Login successful")
+        yield* runOAuthFollowup(saveProvider, authorize)
       }
     }
 
@@ -142,25 +264,9 @@ const handlePluginAuth = Effect.fn("Cli.providers.pluginAuth")(function* (
         yield* Prompt.log.error("Failed to authorize")
       }
       if (result.type === "success") {
-        const saveProvider = result.provider ?? provider
-        if ("refresh" in result) {
-          const { type: _, provider: __, refresh, access, expires, ...extraFields } = result
-          yield* put(saveProvider, {
-            type: "oauth",
-            refresh,
-            access,
-            expires,
-            ...extraFields,
-          })
-        }
-        if ("key" in result) {
-          yield* put(saveProvider, {
-            type: "api",
-            key: result.key,
-            ...(result.metadata ? { metadata: result.metadata } : {}),
-          })
-        }
+        const saveProvider = yield* saveAuthResult(provider, result)
         yield* Prompt.log.success("Login successful")
+        yield* runOAuthFollowup(saveProvider, authorize)
       }
     }
 

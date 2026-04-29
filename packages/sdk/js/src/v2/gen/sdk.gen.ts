@@ -134,6 +134,10 @@ import type {
   ProviderOauthAuthorizeResponses,
   ProviderOauthCallbackErrors,
   ProviderOauthCallbackResponses,
+  ProviderOauthFollowupAuthorizeErrors,
+  ProviderOauthFollowupAuthorizeResponses,
+  ProviderOauthFollowupCallbackErrors,
+  ProviderOauthFollowupCallbackResponses,
   PtyConnectErrors,
   PtyConnectResponses,
   PtyConnectTokenErrors,
@@ -246,6 +250,8 @@ import type {
   TuiShowToastResponses,
   TuiSubmitPromptErrors,
   TuiSubmitPromptResponses,
+  UsageGetErrors,
+  UsageGetResponses,
   V2ModelListErrors,
   V2ModelListResponses,
   V2ProviderGetErrors,
@@ -2873,6 +2879,87 @@ export class Permission extends HeyApiClient {
   }
 }
 
+export class Followup extends HeyApiClient {
+  /**
+   * Start OAuth follow-up authorization
+   *
+   * Start an optional follow-up OAuth step after a successful main OAuth login.
+   */
+  public authorize<ThrowOnError extends boolean = false>(
+    parameters: {
+      providerID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "providerID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ProviderOauthFollowupAuthorizeResponses,
+      ProviderOauthFollowupAuthorizeErrors,
+      ThrowOnError
+    >({
+      url: "/provider/{providerID}/oauth/followup/authorize",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Handle OAuth follow-up callback
+   *
+   * Handle the callback from an optional follow-up OAuth step and merge credentials.
+   */
+  public callback<ThrowOnError extends boolean = false>(
+    parameters: {
+      providerID: string
+      directory?: string
+      workspace?: string
+      code?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "providerID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "code" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ProviderOauthFollowupCallbackResponses,
+      ProviderOauthFollowupCallbackErrors,
+      ThrowOnError
+    >({
+      url: "/provider/{providerID}/oauth/followup/callback",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
 export class Oauth extends HeyApiClient {
   /**
    * Start OAuth authorization
@@ -2964,6 +3051,11 @@ export class Oauth extends HeyApiClient {
         ...params.headers,
       },
     })
+  }
+
+  private _followup?: Followup
+  get followup(): Followup {
+    return (this._followup ??= new Followup({ client: this.client }))
   }
 }
 
@@ -5007,6 +5099,44 @@ export class Tui extends HeyApiClient {
   }
 }
 
+export class Usage extends HeyApiClient {
+  /**
+   * Get usage
+   *
+   * Fetch usage limits for authenticated providers.
+   */
+  public get<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      provider?: string
+      refresh?: boolean
+      showUsageValueMode?: "used" | "remaining"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "provider" },
+            { in: "query", key: "refresh" },
+            { in: "query", key: "showUsageValueMode" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<UsageGetResponses, UsageGetErrors, ThrowOnError>({
+      url: "/usage",
+      ...options,
+      ...params,
+    })
+  }
+}
+
 export class OpencodeClient extends HeyApiClient {
   public static readonly __registry = new HeyApiRegistry<OpencodeClient>()
 
@@ -5148,5 +5278,10 @@ export class OpencodeClient extends HeyApiClient {
   private _tui?: Tui
   get tui(): Tui {
     return (this._tui ??= new Tui({ client: this.client }))
+  }
+
+  private _usage?: Usage
+  get usage(): Usage {
+    return (this._usage ??= new Usage({ client: this.client }))
   }
 }

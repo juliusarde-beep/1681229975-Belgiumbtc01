@@ -15,9 +15,12 @@ const ProviderAuthErrorName = Schema.Union([
   Schema.Literal("ProviderAuthOauthMissing"),
   Schema.Literal("ProviderAuthOauthCodeMissing"),
   Schema.Literal("ProviderAuthOauthCallbackFailed"),
+  Schema.Literal("ProviderAuthOauthFollowupMissing"),
+  Schema.Literal("ProviderAuthOauthFollowupUnavailable"),
+  Schema.Literal("ProviderAuthOauthFollowupFailed"),
   Schema.Literal("ProviderAuthValidationFailed"),
 ])
-export class ProviderAuthApiError extends Schema.ErrorClass<ProviderAuthApiError>("ProviderAuthError")(
+export class ProviderAuthApiError extends Schema.ErrorClass<ProviderAuthApiError>("ProviderAuthApiError")(
   {
     name: ProviderAuthErrorName,
     data: Schema.Struct({
@@ -78,6 +81,31 @@ export const ProviderApi = HttpApi.make("provider")
             identifier: "provider.oauth.callback",
             summary: "Handle OAuth callback",
             description: "Handle the OAuth callback from a provider after user authorization.",
+          }),
+        ),
+        HttpApiEndpoint.post("followupAuthorize", `${root}/:providerID/oauth/followup/authorize`, {
+          params: { providerID: ProviderID },
+          query: WorkspaceRoutingQuery,
+          success: described(ProviderAuth.FollowupAuthorization, "Follow-up authorization URL"),
+          error: ProviderAuthApiError,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "provider.oauth.followup.authorize",
+            summary: "Start OAuth follow-up authorization",
+            description: "Start an optional follow-up OAuth step after a successful main OAuth login.",
+          }),
+        ),
+        HttpApiEndpoint.post("followupCallback", `${root}/:providerID/oauth/followup/callback`, {
+          params: { providerID: ProviderID },
+          query: WorkspaceRoutingQuery,
+          payload: ProviderAuth.FollowupCallbackInput,
+          success: described(Schema.Boolean, "OAuth follow-up callback processed successfully"),
+          error: ProviderAuthApiError,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "provider.oauth.followup.callback",
+            summary: "Handle OAuth follow-up callback",
+            description: "Handle the callback from an optional follow-up OAuth step and merge credentials.",
           }),
         ),
       )

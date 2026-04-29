@@ -87,6 +87,7 @@ export type OAuth = {
   type: "oauth"
   refresh: string
   access: string
+  usage?: string
   expires: number
   accountId?: string
   enterpriseUrl?: string
@@ -1741,14 +1742,20 @@ export type ProviderAuthAuthorization = {
   url: string
   method: "auto" | "code"
   instructions: string
+  followup?: {
+    message: string
+  }
 }
 
-export type ProviderAuthError1 = {
+export type ProviderAuthApiError = {
   name:
     | "BadRequest"
     | "ProviderAuthOauthMissing"
     | "ProviderAuthOauthCodeMissing"
     | "ProviderAuthOauthCallbackFailed"
+    | "ProviderAuthOauthFollowupMissing"
+    | "ProviderAuthOauthFollowupUnavailable"
+    | "ProviderAuthOauthFollowupFailed"
     | "ProviderAuthValidationFailed"
   data: {
     providerID?: string
@@ -1756,6 +1763,12 @@ export type ProviderAuthError1 = {
     message?: string
     kind?: string
   }
+}
+
+export type ProviderAuthFollowupAuthorization = {
+  url: string
+  method: "auto" | "code"
+  instructions: string
 }
 
 export type TextPartInput = {
@@ -1911,6 +1924,64 @@ export type EventTuiSessionSelect2 = {
      */
     sessionID: string
   }
+}
+
+export type UsageEntry = {
+  provider: string
+  displayName: string
+  snapshot: {
+    primary: {
+      usedPercent: number
+      windowMinutes: number | null
+      resetsAt: number | null
+    } | null
+    secondary: {
+      usedPercent: number
+      windowMinutes: number | null
+      resetsAt: number | null
+    } | null
+    tertiary: {
+      usedPercent: number
+      windowMinutes: number | null
+      resetsAt: number | null
+    } | null
+    credits: {
+      hasCredits: boolean
+      unlimited: boolean
+      balance: string | null
+      total?: number | null
+      used?: number | null
+      remaining?: number | null
+    } | null
+    planType:
+      | "guest"
+      | "free"
+      | "go"
+      | "plus"
+      | "pro"
+      | "free_workspace"
+      | "team"
+      | "business"
+      | "education"
+      | "quorum"
+      | "k12"
+      | "enterprise"
+      | "edu"
+      | null
+    updatedAt: number
+  }
+}
+
+export type UsageError = {
+  provider: string
+  message: string
+}
+
+export type UsageResponse = {
+  entries: Array<UsageEntry>
+  error?: string
+  errors?: Array<UsageError>
+  mode?: "used" | "remaining"
 }
 
 export type Workspace = {
@@ -5918,9 +5989,9 @@ export type ProviderOauthAuthorizeData = {
 
 export type ProviderOauthAuthorizeErrors = {
   /**
-   * ProviderAuthError | InvalidRequestError
+   * ProviderAuthApiError | InvalidRequestError
    */
-  400: ProviderAuthError1 | InvalidRequestError
+  400: ProviderAuthApiError | InvalidRequestError
 }
 
 export type ProviderOauthAuthorizeError = ProviderOauthAuthorizeErrors[keyof ProviderOauthAuthorizeErrors]
@@ -5929,7 +6000,7 @@ export type ProviderOauthAuthorizeResponses = {
   /**
    * Authorization URL and method
    */
-  200: ProviderAuthAuthorization
+  200: ProviderAuthAuthorization | null
 }
 
 export type ProviderOauthAuthorizeResponse = ProviderOauthAuthorizeResponses[keyof ProviderOauthAuthorizeResponses]
@@ -5954,9 +6025,9 @@ export type ProviderOauthCallbackData = {
 
 export type ProviderOauthCallbackErrors = {
   /**
-   * ProviderAuthError | InvalidRequestError
+   * ProviderAuthApiError | InvalidRequestError
    */
-  400: ProviderAuthError1 | InvalidRequestError
+  400: ProviderAuthApiError | InvalidRequestError
 }
 
 export type ProviderOauthCallbackError = ProviderOauthCallbackErrors[keyof ProviderOauthCallbackErrors]
@@ -5969,6 +6040,72 @@ export type ProviderOauthCallbackResponses = {
 }
 
 export type ProviderOauthCallbackResponse = ProviderOauthCallbackResponses[keyof ProviderOauthCallbackResponses]
+
+export type ProviderOauthFollowupAuthorizeData = {
+  body?: never
+  path: {
+    providerID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/{providerID}/oauth/followup/authorize"
+}
+
+export type ProviderOauthFollowupAuthorizeErrors = {
+  /**
+   * ProviderAuthApiError | InvalidRequestError
+   */
+  400: ProviderAuthApiError | InvalidRequestError
+}
+
+export type ProviderOauthFollowupAuthorizeError =
+  ProviderOauthFollowupAuthorizeErrors[keyof ProviderOauthFollowupAuthorizeErrors]
+
+export type ProviderOauthFollowupAuthorizeResponses = {
+  /**
+   * Follow-up authorization URL
+   */
+  200: ProviderAuthFollowupAuthorization
+}
+
+export type ProviderOauthFollowupAuthorizeResponse =
+  ProviderOauthFollowupAuthorizeResponses[keyof ProviderOauthFollowupAuthorizeResponses]
+
+export type ProviderOauthFollowupCallbackData = {
+  body?: {
+    code?: string
+  }
+  path: {
+    providerID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/provider/{providerID}/oauth/followup/callback"
+}
+
+export type ProviderOauthFollowupCallbackErrors = {
+  /**
+   * ProviderAuthApiError | InvalidRequestError
+   */
+  400: ProviderAuthApiError | InvalidRequestError
+}
+
+export type ProviderOauthFollowupCallbackError =
+  ProviderOauthFollowupCallbackErrors[keyof ProviderOauthFollowupCallbackErrors]
+
+export type ProviderOauthFollowupCallbackResponses = {
+  /**
+   * OAuth follow-up callback processed successfully
+   */
+  200: boolean
+}
+
+export type ProviderOauthFollowupCallbackResponse =
+  ProviderOauthFollowupCallbackResponses[keyof ProviderOauthFollowupCallbackResponses]
 
 export type SessionListData = {
   body?: never
@@ -7908,6 +8045,37 @@ export type TuiControlResponseResponses = {
 }
 
 export type TuiControlResponseResponse = TuiControlResponseResponses[keyof TuiControlResponseResponses]
+
+export type UsageGetData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    provider?: string
+    refresh?: boolean
+    showUsageValueMode?: "used" | "remaining"
+  }
+  url: "/usage"
+}
+
+export type UsageGetErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type UsageGetError = UsageGetErrors[keyof UsageGetErrors]
+
+export type UsageGetResponses = {
+  /**
+   * Usage response
+   */
+  200: UsageResponse
+}
+
+export type UsageGetResponse = UsageGetResponses[keyof UsageGetResponses]
 
 export type ExperimentalWorkspaceAdapterListData = {
   body?: never

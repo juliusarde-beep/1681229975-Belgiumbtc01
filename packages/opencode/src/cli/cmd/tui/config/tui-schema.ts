@@ -61,6 +61,14 @@ export const Attention = Schema.Struct({
   sounds: Schema.optional(TuiAttentionSounds),
 }).annotate({ description: "Attention notification and sound settings" })
 
+export const UsageProviderScope = Schema.Literals(["current", "all"]).annotate({
+  description: "Show usage for the current provider or all providers",
+})
+
+export const UsageValueMode = Schema.Literals(["used", "remaining"]).annotate({
+  description: "Show usage percentages as used or remaining",
+})
+
 export const TuiInfo = Schema.Struct({
   $schema: Schema.optional(Schema.String),
   theme: Schema.optional(Schema.String),
@@ -75,4 +83,6 @@ export const TuiInfo = Schema.Struct({
   scroll_acceleration: Schema.optional(ScrollAcceleration),
   diff_style: Schema.optional(DiffStyle),
   mouse: Schema.optional(Schema.Boolean).annotate({ description: "Enable or disable mouse capture (default: true)" }),
+  show_usage_provider_scope: Schema.optional(UsageProviderScope),
+  show_usage_value_mode: Schema.optional(UsageValueMode),
 })

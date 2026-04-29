@@ -24,6 +24,7 @@ import { useProject } from "@tui/context/project"
 import { useSync } from "@tui/context/sync"
 import { useEvent } from "@tui/context/event"
 import { editorSelectionKey, useEditorContext, type EditorSelection } from "@tui/context/editor"
+import { useTuiConfig } from "../../context/tui-config"
 import { MessageID, PartID } from "@/session/schema"
 import { createStore, produce, unwrap } from "solid-js/store"
 import { usePromptHistory, type PromptInfo } from "./history"
@@ -48,6 +49,8 @@ import { DialogAlert } from "../../ui/dialog-alert"
 import { useToast } from "../../ui/toast"
 import { useKV } from "../../context/kv"
 import { createFadeIn } from "../../util/signal"
+import { DialogUsage } from "../dialog-usage"
+import { fetchUsage, refetchUsageResource } from "../usage-client"
 import { DialogSkill } from "../dialog-skill"
 import {
   confirmWorkspaceFileChanges,
@@ -60,7 +63,11 @@ import { useArgs } from "@tui/context/args"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { type WorkspaceStatus } from "../workspace-label"
 import { OPENCODE_BASE_MODE, useBindings, useCommandShortcut, useLeaderActive, useOpencodeKeymap } from "../../keymap"
-import { useTuiConfig } from "../../context/tui-config"
+import { formatUsageResetLong, formatUsageWindowLabel } from "../usage-format"
+import type { UsageEntry } from "../usage-data"
+import * as Log from "@opencode-ai/core/util/log"
+import { parseUsageCommand, resolveUsageProvider } from "@/usage/command"
+import { usageRemember, usageShouldRefresh, usageWarning, usageWarningKey } from "../usage-toast"
 
 export type PromptProps = {
   sessionID?: string
@@ -98,6 +105,7 @@ function randomIndex(count: number) {
   if (count <= 0) return 0
   return Math.floor(Math.random() * count)
 }
+const log = Log.create({ service: "tui.prompt" })
 
 function fadeColor(color: RGBA, alpha: number) {
   return RGBA.fromValues(color.r, color.g, color.b, color.a * alpha)
@@ -200,6 +208,136 @@ export function Prompt(props: PromptProps) {
   const [cursorVersion, setCursorVersion] = createSignal(0)
   const currentProviderLabel = createMemo(() => local.model.parsed().provider)
   const hasRightContent = createMemo(() => Boolean(props.right))
+  const [usageSuccessAt, setUsageSuccessAt] = createSignal(0)
+  const [usageFailureAt, setUsageFailureAt] = createSignal(0)
+  const [usageRefreshing, setUsageRefreshing] = createSignal(false)
+  const [previousStatus, setPreviousStatus] = createSignal("idle")
+  const usageSnapshot = new Map<string, UsageEntry["snapshot"]>()
+  const usageShown = new Set<string>()
+
+  function usageToast(entries: UsageEntry[]) {
+    for (const entry of entries) {
+      const previous = usageSnapshot.get(entry.provider)
+      usageSnapshot.set(entry.provider, entry.snapshot)
+      const warning = usageWarning(entry, previous)
+      if (!warning) continue
+
+      const key = usageWarningKey(entry.provider, warning)
+      if (!usageRemember(usageShown, key)) continue
+
+      const label = formatUsageWindowLabel(entry.provider, warning.window, warning.windowMinutes)
+      const reset = warning.resetsAt ? ` Resets ${formatUsageResetLong(warning.resetsAt)}.` : ""
+
+      toast.show({
+        title: `${entry.displayName} usage`,
+        message: `${label} reached ${Math.round(warning.usedPercent)}% used.${reset} Run /usage for details.`,
+        variant: warning.threshold >= 95 ? "error" : "warning",
+        duration: 5000,
+      })
+    }
+  }
+
+  createEffect(
+    on(
+      () => status().type,
+      (current) => {
+        const previous = previousStatus()
+        setPreviousStatus(current)
+        if (previous === "idle") return
+        if (current !== "idle") return
+
+        const provider = resolveUsageProvider({
+          scope: "current",
+          modelProviderID: local.model.current()?.providerID ?? null,
+        })
+        if (!provider) return
+
+        const now = Date.now()
+        if (
+          !usageShouldRefresh({
+            now,
+            successAt: usageSuccessAt(),
+            failureAt: usageFailureAt(),
+            refreshing: usageRefreshing(),
+          })
+        ) {
+          return
+        }
+
+        setUsageRefreshing(true)
+
+        fetchUsage(sdk, { provider, refresh: true })
+          .then((data) => {
+            usageToast(data.entries)
+            refetchUsageResource()
+            setUsageSuccessAt(Date.now())
+          })
+          .catch((error) => {
+            setUsageFailureAt(Date.now())
+            log.debug("usage refresh failed", { provider, error })
+          })
+          .finally(() => {
+            setUsageRefreshing(false)
+          })
+      },
+    ),
+  )
+
+  function firstToken(input: string) {
+    const line = input.split("\n")[0]?.trim()
+    if (!line) return ""
+    return line.split(/\s+/)[0] ?? ""
+  }
+
+  function handleUsageCommand(commandText: string) {
+    const command = parseUsageCommand(commandText, {
+      show_usage_value_mode: tuiConfig.show_usage_value_mode,
+    })
+    if ("error" in command) {
+      DialogAlert.show(dialog, "Usage", command.error)
+      return false
+    }
+
+    fetchUsage(sdk, {
+      showUsageValueMode: command.mode,
+      refresh: true,
+    })
+      .then((data) => {
+        refetchUsageResource()
+        if (command.background) {
+          if (data.error) {
+            toast.show({
+              title: "Usage",
+              message: data.error,
+              variant: "error",
+              duration: 5000,
+            })
+          }
+          return
+        }
+        if (data.entries.length > 0) {
+          dialog.replace(() => <DialogUsage entries={data.entries} errors={data.errors} initialMode={data.mode} />)
+          return
+        }
+        const message = data.error ?? "No usage data available."
+        DialogAlert.show(dialog, "Usage", message)
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        if (command.background) {
+          toast.show({
+            title: "Usage",
+            message,
+            variant: "error",
+            duration: 5000,
+          })
+          return
+        }
+        DialogAlert.show(dialog, "Usage", message)
+      })
+
+    return true
+  }
 
   function selectWorkspace(selection: WorkspaceSelection | undefined) {
     setWorkspaceSelection(selection)
@@ -574,6 +712,23 @@ export function Prompt(props: PromptProps) {
           input.cursorOffset = Bun.stringWidth(content)
         },
       },
+      ...iife(() => {
+        const customUsageCommand = sync.data.command.some((x) => x.name === "usage")
+        if (customUsageCommand) return []
+        return [
+          {
+            title: "Usage",
+            name: "usage.show",
+            desc: "Show usage limits",
+            slashDescription: "Show usage limits (--used|--remaining|--background)",
+            category: "Provider",
+            slashName: "usage",
+            run: () => {
+              handleUsageCommand("/usage")
+            },
+          },
+        ]
+      }),
       {
         title: "Skills",
         name: "prompt.skills",
@@ -1015,7 +1170,10 @@ export function Prompt(props: PromptProps) {
     }
     if (props.disabled) return false
     if (workspaceCreating()) return false
-    if (auto()?.visible) return false
+    const promptToken = firstToken(store.prompt.input)
+    const customUsageCommand = sync.data.command.some((x) => x.name === "usage")
+    const isBuiltInUsage = promptToken === "/usage" && !customUsageCommand
+    if (auto()?.visible && !isBuiltInUsage) return false
     if (!store.prompt.input) return false
     const agent = local.agent.current()
     if (!agent) return false
@@ -1024,6 +1182,20 @@ export function Prompt(props: PromptProps) {
       void exit()
       return true
     }
+
+    if (isBuiltInUsage && store.mode !== "shell") {
+      if (!handleUsageCommand(store.prompt.input)) return true
+      input.extmarks.clear()
+      setStore("prompt", {
+        input: "",
+        parts: [],
+      })
+      setStore("extmarkToPartIndex", new Map())
+      props.onSubmit?.()
+      input.clear()
+      return true
+    }
+
     const selectedModel = local.model.current()
     if (!selectedModel) {
       void promptModelWarning()
@@ -1195,6 +1367,7 @@ export function Prompt(props: PromptProps) {
         .catch(() => {})
       if (editorParts.length > 0) editor.markSelectionSent()
     }
+
     history.append({
       ...store.prompt,
       mode: currentMode,
