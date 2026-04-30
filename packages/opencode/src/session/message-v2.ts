@@ -918,7 +918,7 @@ export function toModelMessages(
   model: Provider.Model,
   options?: { stripMedia?: boolean; stripReasoning?: boolean; toolOutputMaxChars?: number },
 ): Promise<ModelMessage[]> {
-  return Effect.runPromise(toModelMessagesEffect(input, model, options).pipe(Effect.provide(EffectLogger.layer)))
+  return Effect.runPromise(toModelMessagesEffect(input, model, options).pipe(Effect.provide(EffectLogger.layer), Effect.map((msgs) => msgs ?? [])))
 }
 
 export const page = Effect.fn("MessageV2.page")(function* (input: {
