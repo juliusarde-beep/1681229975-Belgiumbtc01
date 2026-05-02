@@ -30,6 +30,7 @@ const AVAILABLE_PERMISSIONS = [
   "websearch",
   "lsp",
   "skill",
+  "hash",
 ]
 
 const AgentCreateCommand = cmd({
