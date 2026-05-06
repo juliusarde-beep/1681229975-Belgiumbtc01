@@ -471,6 +471,8 @@ export const layer: Layer.Layer<
             ctx.assistantMessage.finish = value.finishReason
             ctx.assistantMessage.cost += usage.cost
             ctx.assistantMessage.tokens = usage.tokens
+            if (value.response.headers && Object.keys(value.response.headers).length > 0)
+              ctx.assistantMessage.responseHeaders = value.response.headers
             yield* session.updatePart({
               id: PartID.ascending(),
               reason: value.finishReason,
