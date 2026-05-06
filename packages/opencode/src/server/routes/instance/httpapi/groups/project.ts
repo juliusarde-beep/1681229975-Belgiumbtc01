@@ -57,6 +57,20 @@ export const ProjectApi = HttpApi.make("project")
             description: "Update project properties such as name, icon, and commands.",
           }),
         ),
+        HttpApiEndpoint.delete("remove", `${root}/:projectID`, {
+          params: { projectID: ProjectID },
+          success: Schema.Struct({
+            deleted: Schema.Boolean,
+            sessionsRemoved: Schema.Number,
+          }),
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "project.delete",
+            summary: "Delete project",
+            description:
+              "Delete a project and permanently remove all associated data including sessions, messages, and history.",
+          }),
+        ),
       )
       .annotateMerge(
         OpenApi.annotations({
@@ -75,3 +89,4 @@ export const ProjectApi = HttpApi.make("project")
       description: "Experimental HttpApi surface for selected instance routes.",
     }),
   )
+

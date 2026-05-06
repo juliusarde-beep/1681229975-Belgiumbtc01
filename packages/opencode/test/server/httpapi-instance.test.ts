@@ -80,4 +80,34 @@ describe("instance HttpApi", () => {
       )
     }),
   )
+
+  it.live("serves project delete", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+
+      const current = yield* HttpClientRequest.get("/project/current").pipe(
+        directoryHeader(dir),
+        HttpClient.execute,
+      )
+      expect(current.status).toBe(200)
+      const project = (yield* current.json) as { id: string }
+
+      const response = yield* HttpClientRequest.make("DELETE")(`/project/${project.id}`).pipe(
+        directoryHeader(dir),
+        HttpClient.execute,
+      )
+      expect(response.status).toBe(200)
+      expect(yield* response.json).toMatchObject({ deleted: true, sessionsRemoved: 0 })
+
+      const list = yield* HttpClientRequest.get("/project").pipe(
+        directoryHeader(dir),
+        HttpClient.execute,
+      )
+      expect(list.status).toBe(200)
+      const projects = (yield* list.json) as Array<{ id: string }>
+      expect(projects).not.toContainEqual(
+        expect.objectContaining({ id: project.id }),
+      )
+    }),
+  )
 })

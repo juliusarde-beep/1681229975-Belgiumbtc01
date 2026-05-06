@@ -5,7 +5,7 @@ import { ProjectID } from "@/project/schema"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
-import { markInstanceForReload } from "../lifecycle"
+import { markInstanceForDisposal, markInstanceForReload } from "../lifecycle"
 
 export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", (handlers) =>
   Effect.gen(function* () {
@@ -39,6 +39,22 @@ export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", 
       return yield* svc.update({ ...ctx.payload, projectID: ctx.params.projectID })
     })
 
-    return handlers.handle("list", list).handle("current", current).handle("initGit", initGit).handle("update", update)
+    const remove_ = Effect.fn("ProjectHttpApi.remove")(function* (ctx: {
+      params: { projectID: ProjectID }
+    }) {
+      const instance = yield* InstanceState.context
+      const result = yield* svc.remove(ctx.params.projectID)
+      if (ctx.params.projectID === instance.project.id) {
+        yield* markInstanceForDisposal(instance)
+      }
+      return result
+    })
+
+    return handlers
+      .handle("list", list)
+      .handle("current", current)
+      .handle("initGit", initGit)
+      .handle("update", update)
+      .handle("remove", remove_)
   }),
 )

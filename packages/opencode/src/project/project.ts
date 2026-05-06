@@ -1,7 +1,8 @@
 import z from "zod"
 import { and } from "drizzle-orm"
 import { Database } from "@/storage/db"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
+import { NotFoundError } from "@/storage/storage"
 import { ProjectTable } from "./project.sql"
 import { SessionTable } from "../session/session.sql"
 import * as Log from "@opencode-ai/core/util/log"
@@ -127,6 +128,7 @@ export interface Interface {
   readonly sandboxes: (id: ProjectID) => Effect.Effect<string[]>
   readonly addSandbox: (id: ProjectID, directory: string) => Effect.Effect<void>
   readonly removeSandbox: (id: ProjectID, directory: string) => Effect.Effect<void>
+  readonly remove: (id: ProjectID) => Effect.Effect<{ deleted: boolean; sessionsRemoved: number }>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Project") {}
@@ -490,6 +492,21 @@ export const layer: Layer.Layer<
       yield* emitUpdated(fromRow(result))
     })
 
+    const remove = Effect.fn("Project.remove")(function* (id: ProjectID) {
+      const sessionsRow = yield* db((d) =>
+        d
+          .select({ count: sql<number>`count(*)` })
+          .from(SessionTable)
+          .where(eq(SessionTable.project_id, id))
+          .get(),
+      )
+      const result = yield* db(
+        (d) => d.delete(ProjectTable).where(eq(ProjectTable.id, id)).run() as unknown as { changes: number },
+      )
+      if (result.changes === 0) throw new NotFoundError({ message: `Project not found: ${id}` })
+      return { deleted: true, sessionsRemoved: sessionsRow?.count ?? 0 }
+    })
+
     return Service.of({
       init,
       fromDirectory,
@@ -502,6 +519,7 @@ export const layer: Layer.Layer<
       sandboxes,
       addSandbox,
       removeSandbox,
+      remove,
     })
   }),
 )
