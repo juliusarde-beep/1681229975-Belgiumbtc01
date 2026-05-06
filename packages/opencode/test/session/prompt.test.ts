@@ -50,10 +50,15 @@ import { reply, TestLLMServer } from "../lib/llm-server"
 
 void Log.init({ print: false })
 
+let summarizeCalls = 0
+
 const summary = Layer.succeed(
   SessionSummary.Service,
   SessionSummary.Service.of({
-    summarize: () => Effect.void,
+    summarize: () =>
+      Effect.sync(() => {
+        summarizeCalls++
+      }),
     diff: () => Effect.succeed([]),
     computeDiff: () => Effect.succeed([]),
   }),
@@ -254,6 +259,13 @@ function providerCfg(url: string) {
   }
 }
 
+function providerCfgWithSession(url: string, session: Config.Info["session"]) {
+  return {
+    ...providerCfg(url),
+    session,
+  }
+}
+
 const user = Effect.fn("test.user")(function* (sessionID: SessionID, text: string) {
   const session = yield* Session.Service
   const msg = yield* session.updateMessage({
@@ -412,6 +424,58 @@ it.live("prompt emits v2 prompted and synthetic events", () =>
       )
     }),
     { git: true, config: providerCfg },
+  ),
+)
+
+it.live("loop schedules automatic summaries by default", () =>
+  provideTmpdirServer(
+    Effect.fnUntraced(function* ({ llm }) {
+      summarizeCalls = 0
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Pinned",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* llm.text("world")
+
+      yield* prompt.loop({ sessionID: chat.id })
+      yield* Effect.sleep("10 millis")
+      expect(summarizeCalls).toBe(2)
+    }),
+    { git: true, config: providerCfg },
+  ),
+)
+
+it.live("loop skips session summary when session.summarize is false", () =>
+  provideTmpdirServer(
+    Effect.fnUntraced(function* ({ llm }) {
+      summarizeCalls = 0
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Pinned",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* llm.text("world")
+
+      yield* prompt.loop({ sessionID: chat.id })
+      yield* Effect.sleep("10 millis")
+      expect(summarizeCalls).toBe(0)
+    }),
+    { git: true, config: (url) => providerCfgWithSession(url, { summarize: false }) },
   ),
 )
 
