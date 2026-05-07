@@ -1203,6 +1203,26 @@ export default function Layout(props: ParentProps) {
     })
   }
 
+  // First-launch / missing-credential gate: opencode is locked to a single
+  // hardcoded AlfaGen provider, so when the renderer comes up without a
+  // stored key, immediately pop the connect dialog instead of leaving the
+  // user stranded on an empty home screen.
+  let alfagenPromptShown = false
+  createEffect(() => {
+    if (alfagenPromptShown) return
+    if (!pageReady() || !layoutReady()) return
+    const all = providers.all()
+    if (all.length === 0) return
+    if (providers.connected().some((p) => p.id === "alfagen")) return
+    if (!all.some((p) => p.id === "alfagen")) return
+    alfagenPromptShown = true
+    const run = ++dialogRun
+    void import("@/components/dialog-connect-provider").then((x) => {
+      if (dialogDead || dialogRun !== run) return
+      dialog.show(() => <x.DialogConnectProvider provider="alfagen" />)
+    })
+  })
+
   function openServer() {
     const run = ++dialogRun
     void import("@/components/dialog-select-server").then((x) => {
