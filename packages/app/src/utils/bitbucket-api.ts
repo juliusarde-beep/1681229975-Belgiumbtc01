@@ -1,0 +1,117 @@
+import type { ServerConnection } from "@/context/server"
+import { authTokenFromCredentials } from "@/utils/server"
+
+export type RepoSpec = {
+  project: string
+  slug: string
+  branch: string
+  subdir: string
+}
+
+export type BitbucketExtra = {
+  kind: "bitbucket"
+  baseUrl: string
+  repos: RepoSpec[]
+  credentialID: string
+  ephemeral: boolean
+  tlsSkipVerify?: boolean
+}
+
+export type WorkspaceInfo = {
+  id: string
+  type: string
+  name: string
+  branch: string | null
+  directory: string | null
+  extra: unknown
+  projectID: string
+}
+
+export type ConnectionStatus = {
+  workspaceID: string
+  status: "connected" | "connecting" | "disconnected" | "error"
+}
+
+export type TestConnectionResult = {
+  ok: boolean
+  status?: number
+  version?: string
+  displayName?: string
+  message?: string
+}
+
+function authHeader(server: ServerConnection.HttpBase): Record<string, string> {
+  if (!server.password) return {}
+  return {
+    Authorization: `Basic ${authTokenFromCredentials({ username: server.username, password: server.password })}`,
+  }
+}
+
+async function request<T>(
+  server: ServerConnection.HttpBase,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const url = server.url.replace(/\/+$/, "") + path
+  const init: RequestInit = {
+    method,
+    headers: {
+      ...authHeader(server),
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  }
+  const res = await fetch(url, init)
+  if (!res.ok) {
+    const text = await res.text().catch(() => "")
+    throw new Error(`HTTP ${res.status} ${res.statusText}${text ? ": " + text : ""}`)
+  }
+  if (res.status === 204) return undefined as T
+  return (await res.json()) as T
+}
+
+export const BitbucketApi = {
+  testConnection(server: ServerConnection.HttpBase, baseUrl: string, token: string, tlsSkipVerify = false) {
+    return request<TestConnectionResult>(server, "POST", "/experimental/workspace/bitbucket/test", {
+      baseUrl,
+      token,
+      tlsSkipVerify,
+    })
+  },
+
+  storeCredential(server: ServerConnection.HttpBase, baseUrl: string, token: string, credentialID?: string) {
+    return request<{ credentialID: string }>(server, "POST", "/experimental/workspace/bitbucket/credential", {
+      baseUrl,
+      token,
+      credentialID,
+    })
+  },
+
+  listWorkspaces(server: ServerConnection.HttpBase) {
+    return request<WorkspaceInfo[]>(server, "GET", "/experimental/workspace")
+  },
+
+  status(server: ServerConnection.HttpBase) {
+    return request<ConnectionStatus[]>(server, "GET", "/experimental/workspace/status")
+  },
+
+  createWorkspace(
+    server: ServerConnection.HttpBase,
+    input: { type: string; branch: string | null; extra: unknown },
+  ) {
+    return request<WorkspaceInfo>(server, "POST", "/experimental/workspace", input)
+  },
+
+  removeWorkspace(server: ServerConnection.HttpBase, id: string) {
+    return request<WorkspaceInfo | undefined>(server, "DELETE", `/experimental/workspace/${id}`)
+  },
+
+  updateExtra(server: ServerConnection.HttpBase, id: string, extra: unknown) {
+    return request<WorkspaceInfo | undefined>(server, "PATCH", `/experimental/workspace/${id}/extra`, { extra })
+  },
+
+  warpSession(server: ServerConnection.HttpBase, sessionID: string, workspaceID: string | null) {
+    return request<void>(server, "POST", "/experimental/workspace/warp", { id: workspaceID, sessionID })
+  },
+}

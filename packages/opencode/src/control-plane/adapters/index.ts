@@ -1,9 +1,11 @@
 import type { ProjectID } from "@/project/schema"
 import type { WorkspaceAdapter, WorkspaceAdapterEntry } from "../types"
 import { WorktreeAdapter } from "./worktree"
+import { BitbucketAdapter } from "./bitbucket"
 
 const BUILTIN: Record<string, WorkspaceAdapter> = {
   worktree: WorktreeAdapter,
+  bitbucket: BitbucketAdapter,
 }
 
 const state = new Map<ProjectID, Map<string, WorkspaceAdapter>>()

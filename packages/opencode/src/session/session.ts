@@ -22,6 +22,8 @@ import { SyncEvent } from "../sync"
 import type { SQL } from "drizzle-orm"
 import { PartTable, SessionTable } from "./session.sql"
 import { ProjectTable } from "../project/project.sql"
+import { WorkspaceTable } from "../control-plane/workspace.sql"
+import { getAdapter } from "../control-plane/adapters"
 import { Storage } from "@/storage/storage"
 import * as Log from "@opencode-ai/core/util/log"
 import { MessageV2 } from "./message-v2"
@@ -574,9 +576,75 @@ export const layer: Layer.Layer<Service, never, Bus.Service | Storage.Service | 
 
         yield* sync.run(Event.Deleted, { sessionID, info: session }, { publish: hasInstance })
         yield* sync.remove(sessionID)
+
+        if (session.workspaceID) {
+          yield* removeEphemeralWorkspace(session.workspaceID).pipe(
+            Effect.catchCause((cause) =>
+              Effect.sync(() => {
+                log.warn("ephemeral workspace cleanup failed", {
+                  workspaceID: session.workspaceID,
+                  cause,
+                })
+              }),
+            ),
+          )
+        }
       } catch (e) {
         log.error(e)
       }
+    })
+
+    const removeEphemeralWorkspace = Effect.fn("Session.removeEphemeralWorkspace")(function* (
+      workspaceID: WorkspaceID,
+    ) {
+      const ws = yield* Effect.sync(() =>
+        Database.use((d) => d.select().from(WorkspaceTable).where(eq(WorkspaceTable.id, workspaceID)).get()),
+      )
+      if (!ws) return
+      const extra = (ws.extra ?? null) as { ephemeral?: boolean } | null
+      if (extra?.ephemeral !== true) return
+
+      const remaining = yield* Effect.sync(() =>
+        Database.use((d) =>
+          d
+            .select({ id: SessionTable.id })
+            .from(SessionTable)
+            .where(eq(SessionTable.workspace_id, workspaceID))
+            .all(),
+        ),
+      )
+      if (remaining.length > 0) return
+
+      const info = {
+        id: ws.id,
+        type: ws.type,
+        name: ws.name,
+        branch: ws.branch,
+        directory: ws.directory,
+        extra: ws.extra,
+        projectID: ws.project_id,
+      }
+
+      yield* Effect.tryPromise({
+        try: async () => {
+          const adapter = getAdapter(ws.project_id, ws.type)
+          await adapter.remove(info)
+        },
+        catch: (cause) => cause,
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.sync(() => {
+            log.warn("ephemeral workspace adapter remove failed", {
+              workspaceID,
+              cause,
+            })
+          }),
+        ),
+      )
+
+      yield* Effect.sync(() =>
+        Database.use((d) => d.delete(WorkspaceTable).where(eq(WorkspaceTable.id, workspaceID)).run()),
+      )
     })
 
     const updateMessage = <T extends MessageV2.Info>(msg: T): Effect.Effect<T> =>

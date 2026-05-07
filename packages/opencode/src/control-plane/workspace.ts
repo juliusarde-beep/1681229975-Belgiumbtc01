@@ -147,6 +147,7 @@ export interface Interface {
   readonly list: (project: Project.Info) => Effect.Effect<Info[]>
   readonly get: (id: WorkspaceID) => Effect.Effect<Info | undefined>
   readonly remove: (id: WorkspaceID) => Effect.Effect<Info | undefined>
+  readonly updateExtra: (id: WorkspaceID, extra: unknown) => Effect.Effect<Info | undefined>
   readonly status: () => Effect.Effect<ConnectionStatus[]>
   readonly isSyncing: (workspaceID: WorkspaceID) => Effect.Effect<boolean>
   readonly waitForSync: (
@@ -847,12 +848,39 @@ export const layer = Layer.effect(
       }
     })
 
+    const updateExtra = Effect.fn("Workspace.updateExtra")(function* (id: WorkspaceID, extra: unknown) {
+      const row = yield* db((db) => db.select().from(WorkspaceTable).where(eq(WorkspaceTable.id, id)).get())
+      if (!row) return
+
+      yield* db((db) =>
+        db
+          .update(WorkspaceTable)
+          .set({ extra })
+          .where(eq(WorkspaceTable.id, id))
+          .run(),
+      )
+
+      const info = fromRow({ ...row, extra })
+      yield* Effect.catchCause(
+        Effect.gen(function* () {
+          const adapter = getAdapter(info.projectID, info.type)
+          yield* EffectBridge.fromPromise(() => adapter.create(info, {}))
+        }),
+        (cause) =>
+          Effect.sync(() => {
+            log.warn("workspace updateExtra adapter create failed", { workspaceID: id, cause })
+          }),
+      )
+      return info
+    })
+
     return Service.of({
       create,
       sessionWarp,
       list,
       get,
       remove,
+      updateExtra,
       status,
       isSyncing,
       waitForSync,
