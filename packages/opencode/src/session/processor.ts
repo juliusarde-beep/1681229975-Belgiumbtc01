@@ -559,6 +559,20 @@ export const layer = Layer.effect(
               usage: value.usage ?? new Usage({}),
               metadata: value.providerMetadata,
             })
+            // Detect stream truncation: the AI SDK reports the unmapped
+            // fallback reason when the upstream provider stream ends without a
+            // proper stop_reason. No usage and no output means the connection
+            // was cut mid-generation, which is a transient failure that should
+            // be retried.
+            if (value.reason === "unknown" && usage.tokens.output === 0) {
+              return yield* Effect.fail(
+                new MessageV2.APIError({
+                  message: "Provider stream ended without a stop reason",
+                  isRetryable: true,
+                  metadata: { code: "EmptyOther" },
+                }),
+              )
+            }
             if (!ctx.assistantMessage.summary) {
               // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
               if (flags.experimentalEventSystem) {
