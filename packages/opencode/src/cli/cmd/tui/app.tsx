@@ -18,7 +18,8 @@ import {
 import { win32DisableProcessedInput, win32InstallCtrlCGuard } from "./win32"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { DialogProvider, useDialog } from "@tui/ui/dialog"
-import { DialogProvider as DialogProviderList } from "@tui/component/dialog-provider"
+import { DialogAlfagenKey } from "@tui/component/dialog-alfagen-key"
+import { ALFAGEN_PROVIDER_ID } from "@/provider/alfagen"
 import { ErrorComponent } from "@tui/component/error-component"
 import { PluginRouteMissing } from "@tui/component/plugin-route-missing"
 import { ProjectProvider } from "@tui/context/project"
@@ -30,7 +31,6 @@ import { SyncProvider, useSync } from "@tui/context/sync"
 import { SyncProviderV2 } from "@tui/context/sync-v2"
 import { LocalProvider, useLocal } from "@tui/context/local"
 import { DialogModel } from "@tui/component/dialog-model"
-import { useConnected } from "@tui/component/use-connected"
 import { DialogMcp } from "@tui/component/dialog-mcp"
 import { DialogStatus } from "@tui/component/dialog-status"
 import { DialogThemeList } from "@tui/component/dialog-theme-list"
@@ -397,16 +397,17 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
 
   createEffect(
     on(
-      () => sync.status === "complete" && sync.data.provider.length === 0,
-      (isEmpty, wasEmpty) => {
-        // only trigger when we transition into an empty-provider state
-        if (!isEmpty || wasEmpty) return
-        dialog.replace(() => <DialogProviderList />)
+      () =>
+        sync.status === "complete" &&
+        !sync.data.provider_next.connected.includes(ALFAGEN_PROVIDER_ID),
+      (needs, was) => {
+        // only trigger when we transition into a missing-credential state
+        if (!needs || was) return
+        dialog.replace(() => <DialogAlfagenKey />)
       },
     ),
   )
 
-  const connected = useConnected()
   command.register(() => [
     {
       title: "Switch session",
@@ -556,18 +557,6 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
       onSelect: () => {
         local.agent.move(-1)
       },
-    },
-    {
-      title: "Connect provider",
-      value: "provider.connect",
-      suggested: !connected(),
-      slash: {
-        name: "connect",
-      },
-      onSelect: () => {
-        dialog.replace(() => <DialogProviderList />)
-      },
-      category: "Provider",
     },
     ...(sync.data.console_state.switchableOrgCount > 1
       ? [
@@ -811,8 +800,24 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
   event.on("session.error", (evt) => {
     const error = evt.properties.error
     if (error && typeof error === "object" && error.name === "MessageAbortedError") return
-    const message = errorMessage(error)
 
+    const data = (error as { data?: { statusCode?: number; metadata?: { providerID?: string } } })?.data
+    const statusCode = data?.statusCode
+    const errProviderID = data?.metadata?.providerID
+    if (
+      (statusCode === 401 || statusCode === 403) &&
+      errProviderID === ALFAGEN_PROVIDER_ID
+    ) {
+      void (async () => {
+        await sdk.client.auth.remove({ providerID: ALFAGEN_PROVIDER_ID })
+        await sdk.client.instance.dispose()
+        await sync.bootstrap()
+        dialog.replace(() => <DialogAlfagenKey invalid={true} />)
+      })()
+      return
+    }
+
+    const message = errorMessage(error)
     toast.show({
       variant: "error",
       message,
