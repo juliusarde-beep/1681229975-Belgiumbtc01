@@ -132,6 +132,28 @@ const mcp = Layer.succeed(
   }),
 )
 
+function isMessageTransformOutput(output: unknown): output is { messages: MessageV2.WithParts[] } {
+  if (!output || typeof output !== "object" || !("messages" in output)) return false
+  return Array.isArray(output.messages)
+}
+
+function messagesTransformPlugin(marker: string) {
+  return Layer.succeed(
+    Plugin.Service,
+    Plugin.Service.of({
+      init: () => Effect.void,
+      list: () => Effect.succeed([]),
+      trigger: (name, _input, output) =>
+        Effect.sync(() => {
+          if (name !== "experimental.chat.messages.transform" || !isMessageTransformOutput(output)) return output
+          const part = output.messages.flatMap((message) => message.parts).find((part) => part.type === "text")
+          if (part) part.text = `${part.text}\n${marker}`
+          return output
+        }),
+    }),
+  )
+}
+
 const lsp = Layer.succeed(
   LSP.Service,
   LSP.Service.of({
@@ -155,7 +177,7 @@ const lsp = Layer.succeed(
 const status = SessionStatus.layer.pipe(Layer.provideMerge(Bus.layer))
 const run = SessionRunState.layer.pipe(Layer.provide(status))
 const infra = Layer.mergeAll(NodeFileSystem.layer, CrossSpawnSpawner.defaultLayer)
-function makeHttp() {
+function makeHttp(plugin = Plugin.defaultLayer) {
   const deps = Layer.mergeAll(
     Session.defaultLayer,
     Snapshot.defaultLayer,
@@ -164,7 +186,7 @@ function makeHttp() {
     AgentSvc.defaultLayer,
     Command.defaultLayer,
     Permission.defaultLayer,
-    Plugin.defaultLayer,
+    plugin,
     Config.defaultLayer,
     ProviderSvc.defaultLayer,
     lsp,
@@ -206,6 +228,7 @@ function makeHttp() {
 
 const it = testEffect(makeHttp())
 const unix = process.platform !== "win32" ? it.live : it.live.skip
+const transformIt = testEffect(makeHttp(messagesTransformPlugin("plugin-injected-context")))
 
 // Config that registers a custom "test" provider with a "test-model" model
 // so provider model lookup succeeds inside the loop.
@@ -369,6 +392,32 @@ it.live("loop calls LLM and returns assistant message", () =>
       const parts = result.parts.filter((p) => p.type === "text")
       expect(parts.some((p) => p.type === "text" && p.text === "world")).toBe(true)
       expect(yield* llm.hits).toHaveLength(1)
+    }),
+    { git: true, config: providerCfg },
+  ),
+)
+
+transformIt.live("serializes messages after plugin transform mutations", () =>
+  provideTmpdirServer(
+    Effect.fnUntraced(function* ({ llm }) {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Plugin transform",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* llm.text("world")
+
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const inputs = yield* llm.inputs
+      expect(JSON.stringify(inputs.at(-1)?.messages)).toContain("plugin-injected-context")
     }),
     { git: true, config: providerCfg },
   ),

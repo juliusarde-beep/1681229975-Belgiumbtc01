@@ -1564,11 +1564,10 @@ NOTE: At any point in time through this workflow you should feel free to ask the
             }
 
             // Build complete system prompt
-            const [skills, env, instructions, modelMsgs] = yield* Effect.all([
+            const [skills, env, instructions] = yield* Effect.all([
               sys.skills(agent),
               sys.environment(model),
               instruction.system().pipe(Effect.orDie),
-              MessageV2.toModelMessagesEffect(msgs, model),
             ])
             const system = LLM.buildSystem({
               agent,
@@ -1594,6 +1593,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               { sessionID, model: { providerID: model.providerID, modelID: model.id } },
               { messages: msgs },
             )
+            const modelMsgs = yield* MessageV2.toModelMessagesEffect(msgs, model)
             const result = yield* handle.process({
               user: lastUser,
               agent,
