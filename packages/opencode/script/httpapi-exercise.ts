@@ -1494,11 +1494,6 @@ const scenarios: Scenario[] = [
       },
       "status",
     ),
-  http
-    .post("/global/upgrade", "global.upgrade")
-    .global()
-    .at(() => ({ path: "/global/upgrade", body: { target: 1 } }))
-    .status(400),
 ]
 
 const main = Effect.gen(function* () {
