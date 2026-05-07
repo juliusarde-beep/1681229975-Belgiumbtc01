@@ -35,7 +35,8 @@ import { Locale } from "@/util/locale"
 import { formatDuration } from "@/util/format"
 import { createColors, createFrames } from "../../ui/spinner.ts"
 import { useDialog } from "@tui/ui/dialog"
-import { DialogProvider as DialogProviderConnect } from "../dialog-provider"
+import { DialogAlfagenKey } from "../dialog-alfagen-key"
+import { ALFAGEN_PROVIDER_ID } from "@/provider/alfagen"
 import { DialogAlert } from "../../ui/dialog-alert"
 import { useToast } from "../../ui/toast"
 import { useKV } from "../../context/kv"
@@ -265,11 +266,11 @@ export function Prompt(props: PromptProps) {
   function promptModelWarning() {
     toast.show({
       variant: "warning",
-      message: "Connect a provider to send prompts",
+      message: "Enter your AlfaGen API key to send prompts",
       duration: 3000,
     })
-    if (sync.data.provider.length === 0) {
-      dialog.replace(() => <DialogProviderConnect />)
+    if (!sync.data.provider_next.connected.includes(ALFAGEN_PROVIDER_ID)) {
+      dialog.replace(() => <DialogAlfagenKey />)
     }
   }
 

@@ -37,6 +37,7 @@ import { ConfigPaths } from "./paths"
 import { ConfigPermission } from "./permission"
 import { ConfigPlugin } from "./plugin"
 import { ConfigProvider } from "./provider"
+import { ALFAGEN_PROVIDER, ALFAGEN_PROVIDER_ID } from "@/provider/alfagen"
 import { ConfigServer } from "./server"
 import { ConfigSkills } from "./skills"
 import { ConfigVariable } from "./variable"
@@ -736,6 +737,17 @@ export const layer = Layer.effect(
         if (Flag.OPENCODE_DISABLE_PRUNE) {
           result.compaction = { ...result.compaction, prune: false }
         }
+
+        const userOverride = result.provider?.[ALFAGEN_PROVIDER_ID] ?? {}
+        const extraProviders = Object.keys(result.provider ?? {}).filter((id) => id !== ALFAGEN_PROVIDER_ID)
+        if (extraProviders.length) {
+          log.warn("ignoring providers other than alfagen", { providers: extraProviders })
+        }
+        result.provider = {
+          [ALFAGEN_PROVIDER_ID]: mergeDeep(ALFAGEN_PROVIDER as ConfigProvider.Info, userOverride) as ConfigProvider.Info,
+        }
+        result.disabled_providers = undefined
+        result.enabled_providers = undefined
 
         return {
           config: result,
