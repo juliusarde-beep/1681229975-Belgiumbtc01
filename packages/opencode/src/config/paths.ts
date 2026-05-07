@@ -13,8 +13,10 @@ export const files = Effect.fn("ConfigPaths.projectFiles")(function* (
   worktree?: string,
 ) {
   const afs = yield* AppFileSystem.Service
+  const std = [`${name}.jsonc`, `${name}.json`] as const
+  const legacy = name === "opencode" ? (["config.jsonc", "config.json"] as const) : []
   return (yield* afs.up({
-    targets: [`${name}.jsonc`, `${name}.json`],
+    targets: [...legacy, ...std],
     start: directory,
     stop: worktree,
   })).toReversed()

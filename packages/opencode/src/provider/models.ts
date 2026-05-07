@@ -195,4 +195,23 @@ export const defaultLayer: Layer.Layer<Service> = layer.pipe(
   Layer.provide(AppFileSystem.defaultLayer),
 )
 
+export function injectOpenWebUIPlaceholder(
+  filtered: Record<string, Provider>,
+  enabled: Set<string> | undefined,
+  disabled: Set<string>,
+  server: boolean,
+) {
+  if (!filtered["openwebui"] && (enabled ? enabled.has("openwebui") : true) && !disabled.has("openwebui")) {
+    filtered["openwebui"] = {
+      id: "openwebui",
+      name: "Open WebUI",
+      env: ["OPEN_WEBUI_API_KEY"],
+      models: {},
+      ...(server ? { api: "" } : {}),
+    }
+  }
+  const row = filtered["openwebui"]
+  if (row) row.name = "Open WebUI"
+}
+
 export * as ModelsDev from "./models"

@@ -18,6 +18,7 @@ import { namedSchemaError } from "@/util/named-schema-error"
 import { iife } from "@/util/iife"
 import { Global } from "@opencode-ai/core/global"
 import path from "path"
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib"
 import { pathToFileURL } from "url"
 import { Effect, Layer, Context, Schema, Types } from "effect"
 import { EffectBridge } from "@/effect/bridge"
@@ -27,6 +28,7 @@ import { isRecord } from "@/util/record"
 import { optionalOmitUndefined, withStatics } from "@/util/schema"
 
 import * as ProviderTransform from "./transform"
+import { discoverOpenWebUIModels } from "./open-webui-discovery"
 import { ModelID, ProviderID } from "./schema"
 
 const log = Log.create({ service: "provider" })
@@ -83,6 +85,80 @@ function wrapSSE(res: Response, ms: number, ctl: AbortController) {
     status: res.status,
     statusText: res.statusText,
   })
+}
+
+/** Decode gzip/deflate/br SSE bodies when fetch uses `decompress: false` (OpenAI-compatible proxies). */
+async function* decodeOpenAICompatibleCompressedStream(
+  webBody: ReadableStream<Uint8Array>,
+  contentEncoding: string | null | undefined,
+) {
+  const enc = contentEncoding?.toLowerCase() ?? ""
+  const reader = webBody.getReader()
+  const first = await reader.read()
+  if (first.done || !first.value?.byteLength) return
+  const head = Buffer.from(first.value.buffer, first.value.byteOffset, first.value.byteLength)
+  const gzipMagic = head.length >= 2 && head[0] === 0x1f && head[1] === 0x8b
+  const prefix = head
+    .toString("utf8", 0, Math.min(head.length, 48))
+    .replace(/^\uFEFF/, "")
+    .trimStart()
+  const alreadyPlain =
+    prefix.startsWith("data:") ||
+    prefix.startsWith("event:") ||
+    prefix.startsWith("{") ||
+    prefix.startsWith("[") ||
+    prefix.startsWith("<")
+  const skipDecode =
+    alreadyPlain &&
+    !gzipMagic &&
+    (enc.includes("gzip") || enc.includes("x-gzip") || enc.includes("deflate") || enc.includes("br"))
+  const wantGzip = gzipMagic || enc.includes("gzip") || enc.includes("x-gzip")
+
+  if (wantGzip && !skipDecode) {
+    const gunzip = createGunzip()
+    const pump = async () => {
+      gunzip.write(head)
+      for (;;) {
+        const n = await reader.read()
+        if (n.done) {
+          gunzip.end()
+          return
+        }
+        const v = n.value
+        gunzip.write(Buffer.from(v.buffer, v.byteOffset, v.byteLength))
+      }
+    }
+    void pump().catch((e) => gunzip.destroy(e))
+    for await (const c of gunzip) yield Buffer.isBuffer(c) ? c : Buffer.from(c)
+    return
+  }
+
+  if ((enc.includes("deflate") || enc.includes("br")) && !skipDecode) {
+    const z = enc.includes("br") ? createBrotliDecompress() : createInflate()
+    const pump = async () => {
+      z.write(head)
+      for (;;) {
+        const n = await reader.read()
+        if (n.done) {
+          z.end()
+          return
+        }
+        const v = n.value
+        z.write(Buffer.from(v.buffer, v.byteOffset, v.byteLength))
+      }
+    }
+    void pump().catch((e) => z.destroy(e))
+    for await (const c of z) yield Buffer.isBuffer(c) ? c : Buffer.from(c)
+    return
+  }
+
+  yield head
+  for (;;) {
+    const n = await reader.read()
+    if (n.done) return
+    const v = n.value
+    yield Buffer.from(v.buffer, v.byteOffset, v.byteLength)
+  }
 }
 
 type BundledSDK = {
@@ -936,7 +1012,13 @@ export const ConfigProvidersResult = Schema.Struct({
 export type ConfigProvidersResult = Types.DeepMutable<Schema.Schema.Type<typeof ConfigProvidersResult>>
 
 export function defaultModelIDs<T extends { models: Record<string, { id: string }> }>(providers: Record<string, T>) {
-  return mapValues(providers, (item) => sort(Object.values(item.models))[0].id)
+  return Object.fromEntries(
+    Object.entries(providers).flatMap(([k, item]) => {
+      const first = sort(Object.values(item.models))[0]
+      if (!first) return []
+      return [[k, first.id]] as [string, string][]
+    }),
+  )
 }
 
 export interface Interface {
@@ -1090,6 +1172,54 @@ const layer: Layer.Layer<
         const cfg = yield* config.get()
         const modelsDev = yield* modelsDevSvc.get()
         const database = mapValues(modelsDev, fromModelsDevProvider)
+        if (database["openwebui"]) database["openwebui"].name = "Open WebUI"
+
+        yield* Effect.promise(async () => {
+          const ow = cfg.provider?.["openwebui"]
+          const metaRaw = await bridge.promise(
+            auth.get(ProviderID.make("openwebui")).pipe(
+              Effect.map((a) =>
+                a?.type === "api" && a.metadata?.baseURL ? a.metadata.baseURL : undefined,
+              ),
+              Effect.catch(() => Effect.succeed(undefined)),
+            ),
+          )
+          const raw = (ow?.options?.baseURL ?? process.env["OPEN_WEBUI_BASE_URL"] ?? metaRaw)?.replace(/\/+$/, "")
+          if (!raw) return
+          const secret =
+            (typeof ow?.options?.apiKey === "string" && ow.options.apiKey) ||
+            process.env["OPEN_WEBUI_API_KEY"] ||
+            (await bridge.promise(
+              auth.get(ProviderID.make("openwebui")).pipe(
+                Effect.map((a) => (a?.type === "api" ? a.key : undefined)),
+                Effect.catch(() => Effect.succeed(undefined)),
+              ),
+            ))
+          if (!secret) return
+
+          const discovered = await discoverOpenWebUIModels({
+            rawBaseURL: raw,
+            apiKey: secret,
+            timeoutMs: 5_000,
+          })
+          if (!discovered.ok) {
+            log.error("Open WebUI model discovery failed", {
+              baseURL: raw,
+              reason: discovered.reason,
+              detail: discovered.detail,
+            })
+            return
+          }
+          const { models } = discovered
+          database["openwebui"] = {
+            id: ProviderID.make("openwebui"),
+            name: "Open WebUI",
+            source: "custom",
+            env: ["OPEN_WEBUI_API_KEY"],
+            options: {},
+            models,
+          }
+        })
 
         const providers: Record<ProviderID, Info> = {} as Record<ProviderID, Info>
         const languages = new Map<string, LanguageModelV3>()
@@ -1171,7 +1301,7 @@ const layer: Layer.Layer<
           const existing = database[providerID]
           const parsed: Info = {
             id: ProviderID.make(providerID),
-            name: provider.name ?? existing?.name ?? providerID,
+            name: provider.name ?? existing?.name ?? (providerID === "openwebui" ? "Open WebUI" : providerID),
             env: provider.env ?? existing?.env ?? [],
             options: mergeDeep(existing?.options ?? {}, provider.options ?? {}),
             source: "config",
@@ -1418,6 +1548,14 @@ const layer: Layer.Layer<
         const provider = s.providers[model.providerID]
         const options = { ...provider.options }
 
+        if (model.providerID === "openwebui") {
+          const raw =
+            typeof options["baseURL"] === "string" && options["baseURL"] !== "" ? options["baseURL"] : model.api.url
+          if (typeof raw === "string" && raw !== "") {
+            options["baseURL"] = ProviderTransform.openwebuiOpenAICompatibleBase(raw)
+          }
+        }
+
         if (model.providerID === "google-vertex" && !model.api.npm.includes("@ai-sdk/openai-compatible")) {
           delete options.fetch
         }
@@ -1455,6 +1593,13 @@ const layer: Layer.Layer<
             ...model.headers,
           }
 
+        if (model.api.npm === "@ai-sdk/openai-compatible") {
+          options["headers"] = {
+            ...options["headers"],
+            "Accept-Encoding": "identity",
+          }
+        }
+
         const key = Hash.fast(
           JSON.stringify({
             providerID: model.providerID,
@@ -1472,6 +1617,24 @@ const layer: Layer.Layer<
         options["fetch"] = async (input: any, init?: BunFetchRequestInit) => {
           const fetchFn = customFetch ?? fetch
           const opts = init ?? {}
+          const scrub = (raw: string) => {
+            const parsed = JSON.parse(raw)
+            if (!parsed || typeof parsed !== "object") return { body: raw, changed: false }
+            const keys = [
+              "tools",
+              "tool_choice",
+              "parallel_tool_calls",
+              "function_call",
+              "functions",
+              "reasoning_effort",
+              "reasoningEffort",
+            ]
+            const found = keys.filter((k) => k in (parsed as Record<string, unknown>))
+            if (found.length === 0) return { body: raw, changed: false }
+            const clean = { ...(parsed as Record<string, unknown>) }
+            for (const k of found) delete clean[k]
+            return { body: JSON.stringify(clean), changed: true }
+          }
           const chunkAbortCtl = typeof chunkTimeout === "number" && chunkTimeout > 0 ? new AbortController() : undefined
           const signals: AbortSignal[] = []
 
@@ -1482,6 +1645,125 @@ const layer: Layer.Layer<
 
           const combined = signals.length === 0 ? null : signals.length === 1 ? signals[0] : AbortSignal.any(signals)
           if (combined) opts.signal = combined
+
+          if (model.api.npm === "@ai-sdk/openai-compatible") {
+            const fetchCompat = (body?: BodyInit | null) =>
+              fetchFn(input, {
+                ...opts,
+                ...(body !== undefined ? { body } : {}),
+                timeout: false,
+                decompress: false,
+              } as RequestInit & { decompress?: boolean; timeout?: boolean })
+
+            const initial = await fetchCompat()
+
+            const ctype = initial.headers.get("content-type") ?? "text/event-stream; charset=utf-8"
+            const outHeaders = new Headers()
+            outHeaders.set("content-type", ctype)
+
+            const res = await (async () => {
+              if (initial.ok) return initial
+              const text = await initial.text().catch(() => "")
+              if (
+                model.providerID === "openwebui" &&
+                initial.status === 400 &&
+                text.includes("Function tools with reasoning_effort are not supported") &&
+                typeof opts.body === "string"
+              ) {
+                const next = scrub(opts.body as string)
+                if (next.changed) {
+                  log.warn(
+                    "Open WebUI chat endpoint rejects tools (claims reasoning_effort incompatibility); retrying as normal chat without tools",
+                    { modelID: model.api.id, providerID: model.providerID },
+                  )
+                  return fetchCompat(next.body)
+                }
+              }
+              return new Response(text, {
+                status: initial.status,
+                statusText: initial.statusText,
+                headers: initial.headers,
+              })
+            })()
+
+            const contentEncoding = res.headers.get("content-encoding")
+
+            if (!res.ok) {
+              const text = await res.text().catch(() => "")
+              const errRes = new Response(text, {
+                status: res.status,
+                statusText: res.statusText,
+                headers: outHeaders,
+              })
+              if (model.providerID === "openwebui" && text) {
+                const t = text.trim()
+                const parsed =
+                  t.startsWith("[") || t.startsWith("{")
+                    ? await Promise.resolve(t)
+                        .then((x) => JSON.parse(x) as unknown)
+                        .catch(() => null)
+                    : null
+                const row = iife(() => {
+                  if (parsed === null || typeof parsed !== "object") return null
+                  return Array.isArray(parsed) ? parsed[0] : parsed
+                })
+                const inner =
+                  row && typeof row === "object" && row !== null && "error" in row
+                    ? (row as { error?: { message?: string } }).error?.message
+                    : undefined
+                const line =
+                  typeof inner === "string" && inner.length > 0
+                    ? `Open WebUI Error (${res.status}): ${inner}`
+                    : `Open WebUI Error (${res.status} ${res.statusText}): ${text.slice(0, 500)}`
+                const body = text.length > 4000 ? text.slice(0, 4000) + "\n...(truncated)" : text
+                const file = Log.file()
+                log.error(line, file ? { logFile: file, body } : { body })
+                const tail = file ? ` Full response: ${file}` : ""
+                Object.defineProperty(errRes, "statusText", { value: line + tail })
+              }
+              return errRes
+            }
+
+            if (!res.body)
+              return new Response(null, { status: res.status, statusText: res.statusText, headers: outHeaders })
+
+            const chunkIter = decodeOpenAICompatibleCompressedStream(res.body, contentEncoding)
+            if (opts.signal) {
+              opts.signal.addEventListener(
+                "abort",
+                () => {
+                  void res.body?.cancel()
+                },
+                { once: true },
+              )
+            }
+
+            const bodyStream = new ReadableStream<Uint8Array>({
+              async pull(controller) {
+                await chunkIter
+                  .next()
+                  .then((n) => {
+                    if (n.done) {
+                      controller.close()
+                      return
+                    }
+                    controller.enqueue(new Uint8Array(n.value))
+                  })
+                  .catch((e) => {
+                    controller.error(e)
+                  })
+              },
+              cancel() {
+                void res.body?.cancel()
+              },
+            })
+
+            return new Response(bodyStream, {
+              status: res.status,
+              statusText: res.statusText,
+              headers: outHeaders,
+            })
+          }
 
           // Strip openai itemId metadata following what codex does
           if (

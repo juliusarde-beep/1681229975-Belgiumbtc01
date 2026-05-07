@@ -45,6 +45,7 @@ export const ProviderRoutes = lazy(() =>
               filtered[key] = value
             }
           }
+          ModelsDev.injectOpenWebUIPlaceholder(filtered, enabled, disabled, true)
           const connected = yield* svc.list()
           const providers = Object.assign(
             mapValues(filtered, (x) => Provider.fromModelsDevProvider(x)),
