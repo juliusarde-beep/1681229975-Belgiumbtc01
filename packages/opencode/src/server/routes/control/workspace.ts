@@ -10,6 +10,10 @@ import { zodObject } from "@/util/effect-zod"
 import { Instance } from "@/project/instance"
 import { errors } from "../../error"
 import { lazy } from "@/util/lazy"
+import { Auth } from "@/auth"
+import { testConnection } from "@/control-plane/clone"
+import { BITBUCKET_AUTH_KEY_PREFIX } from "@/control-plane/adapters/bitbucket"
+import { randomUUID } from "crypto"
 
 export const WorkspaceRoutes = lazy(() =>
   new Hono()
@@ -144,6 +148,128 @@ export const WorkspaceRoutes = lazy(() =>
       async (c) => {
         const { id } = c.req.valid("param")
         return c.json(await AppRuntime.runPromise(Workspace.Service.use((svc) => svc.remove(id))))
+      },
+    )
+    .post(
+      "/bitbucket/test",
+      describeRoute({
+        summary: "Test Bitbucket connection",
+        description: "Validate base URL + token by calling Bitbucket Server's application-properties endpoint.",
+        operationId: "experimental.workspace.bitbucket.test",
+        responses: {
+          200: {
+            description: "Connection result",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  z.object({
+                    ok: z.boolean(),
+                    status: z.number().optional(),
+                    version: z.string().optional(),
+                    displayName: z.string().optional(),
+                    message: z.string().optional(),
+                  }),
+                ),
+              },
+            },
+          },
+          ...errors(400),
+        },
+      }),
+      validator(
+        "json",
+        z.object({
+          baseUrl: z.string().url(),
+          token: z.string().min(1),
+          tlsSkipVerify: z.boolean().optional(),
+        }),
+      ),
+      async (c) => {
+        const body = c.req.valid("json")
+        const result = await testConnection(
+          { baseUrl: body.baseUrl, tlsSkipVerify: body.tlsSkipVerify },
+          { token: body.token },
+        )
+        return c.json(result)
+      },
+    )
+    .post(
+      "/bitbucket/credential",
+      describeRoute({
+        summary: "Store Bitbucket credential",
+        description: "Save a Bitbucket Personal Access Token under a generated credential ID.",
+        operationId: "experimental.workspace.bitbucket.credential.create",
+        responses: {
+          200: {
+            description: "Credential stored",
+            content: {
+              "application/json": {
+                schema: resolver(z.object({ credentialID: z.string() })),
+              },
+            },
+          },
+          ...errors(400),
+        },
+      }),
+      validator(
+        "json",
+        z.object({
+          baseUrl: z.string().url(),
+          token: z.string().min(1),
+          credentialID: z.string().optional(),
+        }),
+      ),
+      async (c) => {
+        const body = c.req.valid("json")
+        const credentialID = body.credentialID ?? randomUUID()
+        await AppRuntime.runPromise(
+          Auth.Service.use((svc) =>
+            svc.set(BITBUCKET_AUTH_KEY_PREFIX + credentialID, {
+              type: "api",
+              key: body.token,
+              metadata: { baseUrl: body.baseUrl, kind: "bitbucket" },
+            }),
+          ),
+        )
+        return c.json({ credentialID })
+      },
+    )
+    .patch(
+      "/:id/extra",
+      describeRoute({
+        summary: "Update workspace extra",
+        description: "Replace the workspace.extra JSON. For bitbucket workspaces this re-runs cloneAll for new repos.",
+        operationId: "experimental.workspace.extra.update",
+        responses: {
+          200: {
+            description: "Workspace updated",
+            content: {
+              "application/json": {
+                schema: resolver(Workspace.Info.zod.optional()),
+              },
+            },
+          },
+          ...errors(400),
+        },
+      }),
+      validator(
+        "param",
+        z.object({
+          id: zodObject(Workspace.Info).shape.id,
+        }),
+      ),
+      validator(
+        "json",
+        z.object({
+          extra: z.unknown(),
+        }),
+      ),
+      async (c) => {
+        const { id } = c.req.valid("param")
+        const body = c.req.valid("json")
+        return c.json(
+          await AppRuntime.runPromise(Workspace.Service.use((svc) => svc.updateExtra(id, body.extra))),
+        )
       },
     )
     .post(
