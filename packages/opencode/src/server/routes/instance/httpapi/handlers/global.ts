@@ -2,6 +2,7 @@ import { Config } from "@/config/config"
 import { GlobalBus, type GlobalEvent as GlobalBusEvent } from "@/bus/global"
 import { EffectBridge } from "@/effect/bridge"
 import { Bus } from "@/bus"
+import { Auth } from "@/auth"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import * as Log from "@opencode-ai/core/util/log"
@@ -11,6 +12,7 @@ import { HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import * as Sse from "effect/unstable/encoding/Sse"
 import { RootHttpApi } from "../api"
+import type { GlobalProviderTestInput } from "../groups/global"
 
 const log = Log.create({ service: "server" })
 
@@ -84,11 +86,57 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       return true
     })
 
+    const providerTest = Effect.fn("GlobalHttpApi.providerTest")(function* (ctx: {
+      payload: typeof GlobalProviderTestInput.Type
+    }) {
+      let apiKey = ctx.payload.apiKey
+      if (!apiKey) {
+        const stored = yield* Auth.Service.use((s) => s.get(ctx.payload.providerID)).pipe(
+          Effect.catch(() => Effect.succeed(undefined)),
+        )
+        if (stored?.type === "api") apiKey = stored.key
+      }
+      if (!apiKey) {
+        return { ok: false as const, status: 401, message: "No API key available" }
+      }
+
+      const cfg = yield* config.getGlobal()
+      const provider = cfg.provider?.[ctx.payload.providerID]
+      const baseURL =
+        provider?.options && typeof (provider.options as Record<string, unknown>).baseURL === "string"
+          ? ((provider.options as Record<string, unknown>).baseURL as string)
+          : undefined
+      if (!baseURL) {
+        return { ok: false as const, message: "Provider has no baseURL configured" }
+      }
+
+      return yield* Effect.promise(async () => {
+        const url = baseURL.replace(/\/+$/, "") + "/v1/models"
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 8000)
+        try {
+          const response = await fetch(url, {
+            method: "GET",
+            headers: { Authorization: `Bearer ${apiKey}` },
+            signal: controller.signal,
+          })
+          if (response.ok) return { ok: true as const, status: response.status }
+          return { ok: false as const, status: response.status, message: response.statusText }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e)
+          return { ok: false as const, message }
+        } finally {
+          clearTimeout(timer)
+        }
+      })
+    })
+
     return handlers
       .handle("health", health)
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)
       .handle("dispose", dispose)
+      .handle("providerTest", providerTest)
   }),
 )

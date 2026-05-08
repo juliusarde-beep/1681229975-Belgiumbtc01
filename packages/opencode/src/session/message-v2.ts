@@ -1220,6 +1220,15 @@ export function fromError(
         ).toObject()
       }
 
+      if (parsed.statusCode === 401 || parsed.statusCode === 403) {
+        // Lazy-import to avoid pulling Auth/AppRuntime into the module load graph
+        // (provider/event transitively imports the runtime layers and circulates
+        // through prompt.ts → message-v2.ts otherwise).
+        void import("@/provider/event").then(({ notifyCredentialInvalidated }) =>
+          notifyCredentialInvalidated(ctx.providerID, parsed.statusCode as 401 | 403),
+        )
+      }
+
       return new APIError(
         {
           message: parsed.message,
