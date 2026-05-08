@@ -42,7 +42,7 @@ function createSessionWithMessages(directory: string, count: number) {
               id: MessageID.ascending(),
               role: "user",
               sessionID: session.id,
-              agent: "build",
+              agent: "ask",
               model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
               time: { created: Date.now() },
             })

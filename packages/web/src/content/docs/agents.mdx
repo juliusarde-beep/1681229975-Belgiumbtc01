@@ -6,7 +6,7 @@ description: Configure and use specialized agents.
 Agents are specialized AI assistants that can be configured for specific tasks and workflows. They allow you to create focused tools with custom prompts, models, and tool access.
 
 :::tip
-Use the plan agent to analyze code and review suggestions without making any code changes.
+Use the ask agent to investigate how a feature works without modifying any code.
 :::
 
 You can switch between agents during a session or invoke them with the `@` mention.
@@ -21,14 +21,13 @@ There are two types of agents in OpenCode; primary agents and subagents.
 
 ### Primary agents
 
-Primary agents are the main assistants you interact with directly. You can cycle through them using the **Tab** key, or your configured `switch_agent` keybind. These agents handle your main conversation. Tool access is configured via permissions — for example, Build has all tools enabled while Plan is restricted.
+Primary agents are the main assistants you interact with directly. You can cycle through them using the **Tab** key, or your configured `switch_agent` keybind. These agents handle your main conversation. Tool access is configured via permissions.
 
 :::tip
 You can use the **Tab** key to switch between primary agents during a session.
 :::
 
-OpenCode comes with two built-in primary agents, **Build** and **Plan**. We'll
-look at these below.
+OpenCode comes with one built-in primary agent, **Ask**. We'll look at it below.
 
 ---
 
@@ -36,35 +35,31 @@ look at these below.
 
 Subagents are specialized assistants that primary agents can invoke for specific tasks. You can also manually invoke them by **@ mentioning** them in your messages.
 
-OpenCode comes with two built-in subagents, **General** and **Explore**. We'll look at this below.
+OpenCode comes with two built-in subagents, **General** and **Explore**. We'll look at them below.
 
 ---
 
 ## Built-in
 
-OpenCode comes with two built-in primary agents and two built-in subagents.
+OpenCode comes with one built-in primary agent and two built-in subagents.
 
 ---
 
-### Use build
+### Use ask
 
 _Mode_: `primary`
 
-Build is the **default** primary agent with all tools enabled. This is the standard agent for development work where you need full access to file operations and system commands.
+Ask is the **default** primary agent. It is a read-only agent designed for product analysts and other stakeholders who want to understand how a feature works without touching any code.
 
----
+It can read, search, and explore the codebase, but it cannot edit files, run shell commands, or change any state. Answers are written for a non-engineering audience: detailed, product-oriented descriptions of behavior, states, edge cases, and backend communication contracts — without diving into implementation specifics like wrapper functions, helpers, or framework internals.
 
-### Use plan
+By default, the following permissions are set:
 
-_Mode_: `primary`
+- `read`, `grep`, `glob`, `list`: `allow`
+- `webfetch`, `websearch`: `allow`
+- All other tools (including `edit`, `write`, `bash`, `task`): `deny`
 
-A restricted agent designed for planning and analysis. We use a permission system to give you more control and prevent unintended changes.
-By default, all of the following are set to `ask`:
-
-- `file edits`: All writes, patches, and edits
-- `bash`: All bash commands
-
-This agent is useful when you want the LLM to analyze code, suggest changes, or create plans without making any actual modifications to your codebase.
+Use this agent when you want to ask "how does feature X work?" and get a thorough, business-level answer without risking any changes to the codebase.
 
 ---
 
@@ -145,22 +140,10 @@ Configure agents in your `opencode.json` config file:
 {
   "$schema": "https://opencode.ai/config.json",
   "agent": {
-    "build": {
+    "ask": {
       "mode": "primary",
       "model": "anthropic/claude-sonnet-4-20250514",
-      "prompt": "{file:./prompts/build.txt}",
-      "permission": {
-        "edit": "allow",
-        "bash": "allow"
-      }
-    },
-    "plan": {
-      "mode": "primary",
-      "model": "anthropic/claude-haiku-4-20250514",
-      "permission": {
-        "edit": "deny",
-        "bash": "deny"
-      }
+      "prompt": "{file:./prompts/ask.txt}"
     },
     "code-reviewer": {
       "description": "Reviews code for best practices and potential issues",
@@ -242,7 +225,7 @@ Lower values make responses more focused and deterministic, while higher values 
 ```json title="opencode.json"
 {
   "agent": {
-    "plan": {
+    "ask": {
       "temperature": 0.1
     },
     "creative": {
@@ -254,8 +237,8 @@ Lower values make responses more focused and deterministic, while higher values 
 
 Temperature values typically range from 0.0 to 1.0:
 
-- **0.0-0.2**: Very focused and deterministic responses, ideal for code analysis and planning
-- **0.3-0.5**: Balanced responses with some creativity, good for general development tasks
+- **0.0-0.2**: Very focused and deterministic responses, ideal for analysis and Q&A
+- **0.3-0.5**: Balanced responses with some creativity, good for general tasks
 - **0.6-1.0**: More creative and varied responses, useful for brainstorming and exploration
 
 ```json title="opencode.json"
@@ -265,8 +248,8 @@ Temperature values typically range from 0.0 to 1.0:
       "temperature": 0.1,
       "prompt": "{file:./prompts/analysis.txt}"
     },
-    "build": {
-      "temperature": 0.3
+    "ask": {
+      "temperature": 0.2
     },
     "brainstorm": {
       "temperature": 0.7,
@@ -351,7 +334,7 @@ If you don’t specify a model, primary agents use the [model globally configure
 ```json title="opencode.json"
 {
   "agent": {
-    "plan": {
+    "ask": {
       "model": "anthropic/claude-haiku-4-20250514"
     }
   }
@@ -376,7 +359,7 @@ Allows you to control which tools are available in this agent. You can enable or
     "bash": true
   },
   "agent": {
-    "plan": {
+    "ask": {
       "tools": {
         "write": false,
         "bash": false
@@ -463,9 +446,9 @@ You can override these permissions per agent.
     "edit": "deny"
   },
   "agent": {
-    "build": {
+    "ask": {
       "permission": {
-        "edit": "ask"
+        "read": "allow"
       }
     }
   }
@@ -497,7 +480,7 @@ You can set permissions for specific bash commands.
 {
   "$schema": "https://opencode.ai/config.json",
   "agent": {
-    "build": {
+    "ask": {
       "permission": {
         "bash": {
           "git push": "ask",
@@ -515,7 +498,7 @@ This can take a glob pattern.
 {
   "$schema": "https://opencode.ai/config.json",
   "agent": {
-    "build": {
+    "ask": {
       "permission": {
         "bash": {
           "git *": "ask"
@@ -533,7 +516,7 @@ Since the last matching rule takes precedence, put the `*` wildcard first and sp
 {
   "$schema": "https://opencode.ai/config.json",
   "agent": {
-    "build": {
+    "ask": {
       "permission": {
         "bash": {
           "*": "ask",
@@ -711,8 +694,7 @@ This interactive command will:
 
 Here are some common use cases for different agents.
 
-- **Build agent**: Full development work with all tools enabled
-- **Plan agent**: Analysis and planning without making changes
+- **Ask agent**: Read-only investigation and Q&A about the codebase
 - **Review agent**: Code review with read-only access plus documentation tools
 - **Debug agent**: Focused on investigation with bash and read tools enabled
 - **Docs agent**: Documentation writing with file operations but no system commands

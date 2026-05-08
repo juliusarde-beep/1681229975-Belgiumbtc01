@@ -260,7 +260,7 @@ const user = Effect.fn("test.user")(function* (sessionID: SessionID, text: strin
     id: MessageID.ascending(),
     role: "user",
     sessionID,
-    agent: "build",
+    agent: "ask",
     model: ref,
     time: { created: Date.now() },
   })
@@ -282,8 +282,8 @@ const seed = Effect.fn("test.seed")(function* (sessionID: SessionID, opts?: { fi
     role: "assistant",
     parentID: msg.id,
     sessionID,
-    mode: "build",
-    agent: "build",
+    mode: "ask",
+    agent: "ask",
     cost: 0,
     path: { cwd: "/tmp", root: "/tmp" },
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -358,7 +358,7 @@ it.live("loop calls LLM and returns assistant message", () =>
       })
       yield* prompt.prompt({
         sessionID: chat.id,
-        agent: "build",
+        agent: "ask",
         noReply: true,
         parts: [{ type: "text", text: "hello" }],
       })
@@ -383,7 +383,7 @@ it.live("prompt emits v2 prompted and synthetic events", () =>
 
       yield* prompt.prompt({
         sessionID: chat.id,
-        agent: "build",
+        agent: "ask",
         noReply: true,
         parts: [
           { type: "text", text: "hello v2" },
@@ -427,7 +427,7 @@ it.live("static loop returns assistant text through local provider", () =>
 
       yield* prompt.prompt({
         sessionID: session.id,
-        agent: "build",
+        agent: "ask",
         noReply: true,
         parts: [{ type: "text", text: "hello" }],
       })
@@ -456,7 +456,7 @@ it.live("static loop consumes queued replies across turns", () =>
 
       yield* prompt.prompt({
         sessionID: session.id,
-        agent: "build",
+        agent: "ask",
         noReply: true,
         parts: [{ type: "text", text: "hello one" }],
       })
@@ -469,7 +469,7 @@ it.live("static loop consumes queued replies across turns", () =>
 
       yield* prompt.prompt({
         sessionID: session.id,
-        agent: "build",
+        agent: "ask",
         noReply: true,
         parts: [{ type: "text", text: "hello two" }],
       })
@@ -498,7 +498,7 @@ it.live("loop continues when finish is tool-calls", () =>
       })
       yield* prompt.prompt({
         sessionID: session.id,
-        agent: "build",
+        agent: "ask",
         noReply: true,
         parts: [{ type: "text", text: "hello" }],
       })
@@ -532,7 +532,7 @@ it.live("glob tool keeps instance context during prompt runs", () =>
 
         yield* prompt.prompt({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           noReply: true,
           parts: [{ type: "text", text: "find text files" }],
         })
@@ -570,7 +570,7 @@ it.live("loop continues when finish is stop but assistant has tool parts", () =>
       })
       yield* prompt.prompt({
         sessionID: session.id,
-        agent: "build",
+        agent: "ask",
         noReply: true,
         parts: [{ type: "text", text: "hello" }],
       })
@@ -702,7 +702,7 @@ it.live(
           const end = Date.now() + 5_000
           while (Date.now() < end) {
             const msgs = await Effect.runPromise(MessageV2.filterCompactedEffect(chat.id))
-            const assistant = msgs.findLast((item) => item.info.role === "assistant" && item.info.agent === "build")
+            const assistant = msgs.findLast((item) => item.info.role === "assistant" && item.info.agent === "ask")
             const tool = assistant?.parts.find(
               (part): part is MessageV2.ToolPart => part.type === "tool" && part.tool === "task",
             )
@@ -984,7 +984,7 @@ it.live(
         const a = yield* prompt
           .prompt({
             sessionID: chat.id,
-            agent: "build",
+            agent: "ask",
             model: ref,
             parts: [{ type: "text", text: "first" }],
           })
@@ -997,7 +997,7 @@ it.live(
           .prompt({
             sessionID: chat.id,
             messageID: id,
-            agent: "build",
+            agent: "ask",
             model: ref,
             parts: [{ type: "text", text: "second" }],
           })
@@ -1098,7 +1098,7 @@ it.live(
         const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
         yield* llm.wait(1)
 
-        const exit = yield* prompt.shell({ sessionID: chat.id, agent: "build", command: "echo hi" }).pipe(Effect.exit)
+        const exit = yield* prompt.shell({ sessionID: chat.id, agent: "ask", command: "echo hi" }).pipe(Effect.exit)
         expect(Exit.isFailure(exit)).toBe(true)
         if (Exit.isFailure(exit)) {
           expect(Cause.squash(exit.cause)).toBeInstanceOf(Session.BusyError)
@@ -1119,7 +1119,7 @@ unix("shell captures stdout and stderr in completed tool output", () =>
         const { prompt, run, chat } = yield* boot()
         const result = yield* prompt.shell({
           sessionID: chat.id,
-          agent: "build",
+          agent: "ask",
           command: "printf out && printf err >&2",
         })
 
@@ -1144,7 +1144,7 @@ unix("shell completes a fast command on the preferred shell", () =>
         const { prompt, run, chat } = yield* boot()
         const result = yield* prompt.shell({
           sessionID: chat.id,
-          agent: "build",
+          agent: "ask",
           command: "pwd",
         })
 
@@ -1173,7 +1173,7 @@ unix(
             const { prompt, chat } = yield* boot()
             const result = yield* prompt.shell({
               sessionID: chat.id,
-              agent: "build",
+              agent: "ask",
               command: "[[ 1 -eq 1 ]] && printf configured",
             })
 
@@ -1195,7 +1195,7 @@ unix("shell commands can change directory after startup", () =>
         const parent = path.dirname(dir)
         const result = yield* prompt.shell({
           sessionID: chat.id,
-          agent: "build",
+          agent: "ask",
           command: "cd .. && pwd",
         })
 
@@ -1220,7 +1220,7 @@ unix("shell lists files from the project directory", () =>
 
         const result = yield* prompt.shell({
           sessionID: chat.id,
-          agent: "build",
+          agent: "ask",
           command: "command ls",
         })
 
@@ -1244,7 +1244,7 @@ unix("shell captures stderr from a failing command", () =>
         const { prompt, run, chat } = yield* boot()
         const result = yield* prompt.shell({
           sessionID: chat.id,
-          agent: "build",
+          agent: "ask",
           command: "command -v __nonexistent_cmd_e2e__ || echo 'not found' >&2; exit 1",
         })
 
@@ -1270,7 +1270,7 @@ unix(
             const { prompt, chat } = yield* boot()
 
             const fiber = yield* prompt
-              .shell({ sessionID: chat.id, agent: "build", command: "printf first && sleep 0.2 && printf second" })
+              .shell({ sessionID: chat.id, agent: "ask", command: "printf first && sleep 0.2 && printf second" })
               .pipe(Effect.forkChild)
 
             yield* Effect.promise(async () => {
@@ -1308,7 +1308,7 @@ it.live(
         yield* llm.text("after-shell")
 
         const sh = yield* prompt
-          .shell({ sessionID: chat.id, agent: "build", command: "sleep 0.2" })
+          .shell({ sessionID: chat.id, agent: "ask", command: "sleep 0.2" })
           .pipe(Effect.forkChild)
         yield* Effect.sleep(50)
 
@@ -1346,7 +1346,7 @@ it.live(
         yield* llm.text("done")
 
         const sh = yield* prompt
-          .shell({ sessionID: chat.id, agent: "build", command: "sleep 0.2" })
+          .shell({ sessionID: chat.id, agent: "ask", command: "sleep 0.2" })
           .pipe(Effect.forkChild)
         yield* Effect.sleep(50)
 
@@ -1421,7 +1421,7 @@ unix(
             const { prompt, run, chat } = yield* boot()
 
             const sh = yield* prompt
-              .shell({ sessionID: chat.id, agent: "build", command: "sleep 30" })
+              .shell({ sessionID: chat.id, agent: "ask", command: "sleep 30" })
               .pipe(Effect.forkChild)
             yield* Effect.sleep(50)
 
@@ -1458,7 +1458,7 @@ unix(
             const { prompt, chat } = yield* boot()
 
             const sh = yield* prompt
-              .shell({ sessionID: chat.id, agent: "build", command: "trap '' TERM; sleep 30" })
+              .shell({ sessionID: chat.id, agent: "ask", command: "trap '' TERM; sleep 30" })
               .pipe(Effect.forkChild)
             yield* Effect.sleep(50)
 
@@ -1495,7 +1495,7 @@ unix(
 
           yield* prompt.prompt({
             sessionID: chat.id,
-            agent: "build",
+            agent: "ask",
             noReply: true,
             parts: [{ type: "text", text: "run bash" }],
           })
@@ -1540,7 +1540,7 @@ unix(
           const { prompt, chat } = yield* boot()
 
           const sh = yield* prompt
-            .shell({ sessionID: chat.id, agent: "build", command: "sleep 30" })
+            .shell({ sessionID: chat.id, agent: "ask", command: "sleep 30" })
             .pipe(Effect.forkChild)
           yield* Effect.sleep(50)
 
@@ -1573,12 +1573,12 @@ unix(
             const { prompt, chat } = yield* boot()
 
             const a = yield* prompt
-              .shell({ sessionID: chat.id, agent: "build", command: "sleep 30" })
+              .shell({ sessionID: chat.id, agent: "ask", command: "sleep 30" })
               .pipe(Effect.forkChild)
             yield* Effect.sleep(50)
 
             const exit = yield* prompt
-              .shell({ sessionID: chat.id, agent: "build", command: "echo hi" })
+              .shell({ sessionID: chat.id, agent: "ask", command: "echo hi" })
               .pipe(Effect.exit)
             expect(Exit.isFailure(exit)).toBe(true)
             if (Exit.isFailure(exit)) {
@@ -1631,7 +1631,7 @@ it.live(
           const fiber = yield* prompt
             .prompt({
               sessionID: chat.id,
-              agent: "build",
+              agent: "ask",
               parts: [
                 { type: "text", text: "read this" },
                 { type: "file", url: `file://${testFile}`, filename: "test.txt", mime: "text/plain" },
@@ -1674,7 +1674,7 @@ it.live(
           const fiber = yield* prompt
             .prompt({
               sessionID: chat.id,
-              agent: "build",
+              agent: "ask",
               parts: [
                 { type: "text", text: "read this" },
                 { type: "file", url: `file://${dir}`, filename: "dir", mime: "application/x-directory" },
@@ -1712,7 +1712,7 @@ it.live("does not fail the prompt when a file part is missing", () =>
         const missing = path.join(dir, "does-not-exist.ts")
         const msg = yield* prompt.prompt({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           noReply: true,
           parts: [
             { type: "text", text: "please review @does-not-exist.ts" },
@@ -1748,7 +1748,7 @@ it.live("keeps stored part order stable when file resolution is async", () =>
         const missing = path.join(dir, "still-missing.ts")
         const msg = yield* prompt.prompt({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           noReply: true,
           parts: [
             {
@@ -1829,7 +1829,7 @@ it.live("does not loop empty assistant turns for a simple reply", () =>
 
       const result = yield* prompt.prompt({
         sessionID: session.id,
-        agent: "build",
+        agent: "ask",
         parts: [{ type: "text", text: "Where is SessionProcessor?" }],
       })
 
@@ -1858,7 +1858,7 @@ it.live(
         const fiber = yield* prompt
           .prompt({
             sessionID: session.id,
-            agent: "build",
+            agent: "ask",
             parts: [{ type: "text", text: "Cancel me" }],
           })
           .pipe(Effect.forkChild)
@@ -1899,7 +1899,7 @@ it.live("applies agent variant only when using agent model", () =>
 
         const other = yield* prompt.prompt({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: { providerID: ProviderID.make("opencode"), modelID: ModelID.make("kimi-k2.5-free") },
           noReply: true,
           parts: [{ type: "text", text: "hello" }],
@@ -1909,7 +1909,7 @@ it.live("applies agent variant only when using agent model", () =>
 
         const match = yield* prompt.prompt({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           noReply: true,
           parts: [{ type: "text", text: "hello again" }],
         })
@@ -1923,7 +1923,7 @@ it.live("applies agent variant only when using agent model", () =>
 
         const override = yield* prompt.prompt({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           noReply: true,
           variant: "high",
           parts: [{ type: "text", text: "hello third" }],
@@ -2018,7 +2018,7 @@ it.live(
             const err = Cause.squash(exit.cause)
             expect(NamedError.Unknown.isInstance(err)).toBe(true)
             if (NamedError.Unknown.isInstance(err)) {
-              expect(err.data.message).toContain("build")
+              expect(err.data.message).toContain("ask")
             }
           }
         }),

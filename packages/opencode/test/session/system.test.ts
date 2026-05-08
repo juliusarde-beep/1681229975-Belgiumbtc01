@@ -28,8 +28,8 @@ const skills: Skill.Info[] = [
   },
 ]
 
-const build: Agent.Info = {
-  name: "build",
+const ask: Agent.Info = {
+  name: "ask",
   mode: "primary",
   permission: Permission.fromConfig({ "*": "allow" }),
   options: {},
@@ -55,8 +55,8 @@ describe("session.system", () => {
   it.effect("skills output is sorted by name and stable across calls", () =>
     Effect.gen(function* () {
       const prompt = yield* SystemPrompt.Service
-      const first = yield* prompt.skills(build)
-      const second = yield* prompt.skills(build)
+      const first = yield* prompt.skills(ask)
+      const second = yield* prompt.skills(ask)
       const output = first ?? (yield* Effect.fail(new NamedError.Unknown({ message: "missing skills output" })))
 
       expect(first).toBe(second)

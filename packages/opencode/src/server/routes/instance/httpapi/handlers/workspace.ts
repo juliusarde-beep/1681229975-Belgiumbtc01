@@ -3,8 +3,18 @@ import { Workspace } from "@/control-plane/workspace"
 import * as InstanceState from "@/effect/instance-state"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
+import { Auth } from "@/auth"
+import { testConnection } from "@/control-plane/clone"
+import { BITBUCKET_AUTH_KEY_PREFIX } from "@/control-plane/adapters/bitbucket"
+import { randomUUID } from "node:crypto"
 import { InstanceHttpApi } from "../api"
-import { CreatePayload, WarpPayload } from "../groups/workspace"
+import {
+  BitbucketCredentialPayload,
+  BitbucketTestPayload,
+  CreatePayload,
+  WarpPayload,
+  WorkspaceExtraPayload,
+} from "../groups/workspace"
 
 export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspace", (handlers) =>
   Effect.gen(function* () {
@@ -48,6 +58,40 @@ export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspac
         .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
     })
 
+    const bitbucketTest = Effect.fn("WorkspaceHttpApi.bitbucketTest")(function* (ctx: {
+      payload: typeof BitbucketTestPayload.Type
+    }) {
+      return yield* Effect.promise(() =>
+        testConnection(
+          { baseUrl: ctx.payload.baseUrl, tlsSkipVerify: ctx.payload.tlsSkipVerify },
+          { token: ctx.payload.token },
+        ),
+      )
+    })
+
+    const bitbucketCredential = Effect.fn("WorkspaceHttpApi.bitbucketCredential")(function* (ctx: {
+      payload: typeof BitbucketCredentialPayload.Type
+    }) {
+      const credentialID = ctx.payload.credentialID ?? randomUUID()
+      yield* Auth.Service.use((svc) =>
+        svc.set(BITBUCKET_AUTH_KEY_PREFIX + credentialID, {
+          type: "api",
+          key: ctx.payload.token,
+          metadata: { baseUrl: ctx.payload.baseUrl, kind: "bitbucket" },
+        }),
+      ).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+      return { credentialID }
+    })
+
+    const extra = Effect.fn("WorkspaceHttpApi.extra")(function* (ctx: {
+      params: { id: Workspace.Info["id"] }
+      payload: typeof WorkspaceExtraPayload.Type
+    }) {
+      return yield* workspace
+        .updateExtra(ctx.params.id, ctx.payload.extra)
+        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+    })
+
     return handlers
       .handle("adapters", adapters)
       .handle("list", list)
@@ -55,5 +99,8 @@ export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspac
       .handle("status", status)
       .handle("remove", remove)
       .handle("warp", warp)
+      .handle("bitbucketTest", bitbucketTest)
+      .handle("bitbucketCredential", bitbucketCredential)
+      .handle("extra", extra)
   }),
 )

@@ -26,14 +26,14 @@ it.live("agent color parsed from project config", () =>
   Effect.gen(function* () {
     const dir = yield* tmpdirScoped()
     yield* writeConfig(dir, {
-      build: { color: "#FFA500" },
-      plan: { color: "primary" },
+      ask: { color: "#FFA500" },
+      explore: { color: "primary" },
     })
 
     yield* Effect.gen(function* () {
       const cfg = yield* Effect.promise(() => AppRuntime.runPromise(Config.Service.use((svc) => svc.get())))
-      expect(cfg.agent?.["build"]?.color).toBe("#FFA500")
-      expect(cfg.agent?.["plan"]?.color).toBe("primary")
+      expect(cfg.agent?.["ask"]?.color).toBe("#FFA500")
+      expect(cfg.agent?.["explore"]?.color).toBe("primary")
     }).pipe(provideInstance(dir))
   }),
 )
@@ -42,15 +42,15 @@ it.live("Agent.get includes color from config", () =>
   Effect.gen(function* () {
     const dir = yield* tmpdirScoped()
     yield* writeConfig(dir, {
-      plan: { color: "#A855F7" },
-      build: { color: "accent" },
+      explore: { color: "#A855F7" },
+      ask: { color: "accent" },
     })
 
     yield* Effect.gen(function* () {
-      const plan = yield* AgentSvc.Service.use((svc) => svc.get("plan"))
-      expect(plan?.color).toBe("#A855F7")
-      const build = yield* AgentSvc.Service.use((svc) => svc.get("build"))
-      expect(build?.color).toBe("accent")
+      const explore = yield* AgentSvc.Service.use((svc) => svc.get("explore"))
+      expect(explore?.color).toBe("#A855F7")
+      const ask = yield* AgentSvc.Service.use((svc) => svc.get("ask"))
+      expect(ask?.color).toBe("accent")
     }).pipe(provideInstance(dir))
   }),
 )
