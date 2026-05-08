@@ -47,9 +47,11 @@ import { parseMarkdown } from "./markdown"
 import { createMenu } from "./menu"
 import {
   getDefaultServerUrl,
+  getTlsSkipVerify,
   getWslConfig,
   preferAppEnv,
   setDefaultServerUrl,
+  setTlsSkipVerify,
   setWslConfig,
   spawnLocalServer,
   type SidecarListener,
@@ -75,6 +77,7 @@ const pendingDeepLinks: string[] = []
 const serverReady = defer<ServerReadyData>()
 
 useSystemCertificates()
+applyTlsSkipVerify()
 
 function setupOnboardingTestEnv() {
   if (!TEST_ONBOARDING) return
@@ -157,6 +160,13 @@ function useSystemCertificates() {
   } catch (error) {
     logger.warn("failed to load system certificates", error)
   }
+}
+
+function applyTlsSkipVerify() {
+  if (!getTlsSkipVerify()) return
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+  app.commandLine.appendSwitch("ignore-certificate-errors")
+  logger.warn("tls verification disabled — connections will trust any certificate")
 }
 
 function useEnvProxy() {
@@ -297,6 +307,11 @@ registerIpcHandlers({
   setDefaultServerUrl: (url) => setDefaultServerUrl(url),
   getWslConfig: () => Promise.resolve(getWslConfig()),
   setWslConfig: (config: WslConfig) => setWslConfig(config),
+  getTlsSkipVerify: () => getTlsSkipVerify(),
+  setTlsSkipVerify: (enabled: boolean) => {
+    setTlsSkipVerify(enabled)
+    applyTlsSkipVerify()
+  },
   getDisplayBackend: async () => null,
   setDisplayBackend: async () => undefined,
   parseMarkdown: async (markdown) => parseMarkdown(markdown),

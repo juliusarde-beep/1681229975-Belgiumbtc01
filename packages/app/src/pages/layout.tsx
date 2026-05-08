@@ -3,6 +3,7 @@ import {
   createEffect,
   createMemo,
   createResource,
+  createSignal,
   For,
   on,
   onCleanup,
@@ -1153,21 +1154,43 @@ export default function Layout(props: ParentProps) {
   // First-launch / missing-credential gate: opencode is locked to a single
   // hardcoded AlfaGen provider, so when the renderer comes up without a
   // stored key, immediately pop the connect dialog instead of leaving the
-  // user stranded on an empty home screen.
-  let alfagenPromptShown = false
+  // user stranded on an empty home screen. The flag is a signal so the
+  // server's `provider.credential.invalidated` event can reset it and the
+  // gate fires again after a 401/403.
+  const [alfagenPromptShown, setAlfagenPromptShown] = createSignal(false)
+  const [alfagenAuthRejected, setAlfagenAuthRejected] = createSignal(false)
   createEffect(() => {
-    if (alfagenPromptShown) return
+    if (alfagenPromptShown()) return
     if (!pageReady() || !layoutReady()) return
     const all = providers.all()
     if (all.length === 0) return
     if (providers.connected().some((p) => p.id === "alfagen")) return
     if (!all.some((p) => p.id === "alfagen")) return
-    alfagenPromptShown = true
+    setAlfagenPromptShown(true)
+    const rejected = alfagenAuthRejected()
+    setAlfagenAuthRejected(false)
     const run = ++dialogRun
     void import("@/components/dialog-connect-provider").then((x) => {
       if (dialogDead || dialogRun !== run) return
-      dialog.show(() => <x.DialogConnectProvider provider="alfagen" />)
+      dialog.show(() => <x.DialogConnectProvider provider="alfagen" rejected={rejected} />)
     })
+  })
+
+  onMount(() => {
+    const unsub = globalSDK.event.listen((e) => {
+      if (e.name !== "global") return
+      if (e.details.type !== "provider.credential.invalidated") return
+      const properties = e.details.properties as { providerID?: string; reason?: string } | undefined
+      if (properties?.providerID !== "alfagen") return
+      setAlfagenAuthRejected(true)
+      setAlfagenPromptShown(false)
+      showToast({
+        variant: "error",
+        title: language.t("toast.alfagen.invalidated.title"),
+        description: language.t("toast.alfagen.invalidated.description"),
+      })
+    })
+    onCleanup(unsub)
   })
 
   function openServer() {

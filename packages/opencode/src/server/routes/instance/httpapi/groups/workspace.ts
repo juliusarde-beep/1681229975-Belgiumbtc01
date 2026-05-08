@@ -21,6 +21,34 @@ const BitbucketCredentialRef = {
   tlsSkipVerify: Schema.optional(Schema.Boolean),
 }
 
+export const BitbucketTestPayload = Schema.Struct({
+  baseUrl: Schema.String,
+  token: Schema.String,
+  tlsSkipVerify: Schema.optional(Schema.Boolean),
+})
+
+export const BitbucketTestResult = Schema.Struct({
+  ok: Schema.Boolean,
+  status: Schema.optional(Schema.Number),
+  version: Schema.optional(Schema.String),
+  displayName: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+})
+
+export const BitbucketCredentialPayload = Schema.Struct({
+  baseUrl: Schema.String,
+  token: Schema.String,
+  credentialID: Schema.optional(Schema.String),
+})
+
+export const BitbucketCredentialResult = Schema.Struct({
+  credentialID: Schema.String,
+})
+
+export const WorkspaceExtraPayload = Schema.Struct({
+  extra: Schema.Unknown,
+})
+
 export const BitbucketSearchProjectsPayload = Schema.Struct({
   ...BitbucketCredentialRef,
   query: Schema.optional(Schema.String),
@@ -69,9 +97,12 @@ export const WorkspacePaths = {
   status: `${root}/status`,
   remove: `${root}/:id`,
   warp: `${root}/warp`,
+  bitbucketTest: `${root}/bitbucket/test`,
+  bitbucketCredential: `${root}/bitbucket/credential`,
   bitbucketProjects: `${root}/bitbucket/projects`,
   bitbucketRepos: `${root}/bitbucket/repos`,
   bitbucketDefaultBranch: `${root}/bitbucket/default-branch`,
+  extra: `${root}/:id/extra`,
 } as const
 
 export const WorkspaceApi = HttpApi.make("workspace")
@@ -138,6 +169,29 @@ export const WorkspaceApi = HttpApi.make("workspace")
             description: "Move a session's sync history into the target workspace, or detach it to the local project.",
           }),
         ),
+        HttpApiEndpoint.post("bitbucketTest", WorkspacePaths.bitbucketTest, {
+          payload: BitbucketTestPayload,
+          success: described(BitbucketTestResult, "Connection result"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.workspace.bitbucket.test",
+            summary: "Test Bitbucket connection",
+            description:
+              "Validate base URL + token by calling Bitbucket Server's application-properties endpoint.",
+          }),
+        ),
+        HttpApiEndpoint.post("bitbucketCredential", WorkspacePaths.bitbucketCredential, {
+          payload: BitbucketCredentialPayload,
+          success: described(BitbucketCredentialResult, "Credential stored"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.workspace.bitbucket.credential.create",
+            summary: "Store Bitbucket credential",
+            description: "Save a Bitbucket Personal Access Token under a generated credential ID.",
+          }),
+        ),
         HttpApiEndpoint.post("bitbucketProjects", WorkspacePaths.bitbucketProjects, {
           payload: BitbucketSearchProjectsPayload,
           success: described(BitbucketSearchProjectsResult, "Project list"),
@@ -169,6 +223,19 @@ export const WorkspaceApi = HttpApi.make("workspace")
             identifier: "experimental.workspace.bitbucket.defaultBranch",
             summary: "Get repository default branch",
             description: "Resolve the default branch for a Bitbucket Server repository via REST.",
+          }),
+        ),
+        HttpApiEndpoint.patch("extra", WorkspacePaths.extra, {
+          params: { id: Workspace.Info.fields.id },
+          payload: WorkspaceExtraPayload,
+          success: described(Schema.UndefinedOr(Workspace.Info), "Workspace updated"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.workspace.extra.update",
+            summary: "Update workspace extra",
+            description:
+              "Replace the workspace.extra JSON. For bitbucket workspaces this re-runs cloneAll for new repos.",
           }),
         ),
       )

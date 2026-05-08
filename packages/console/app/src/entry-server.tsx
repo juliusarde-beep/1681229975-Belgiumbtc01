@@ -10,7 +10,7 @@ export default createHandler(
     <StartServer
       document={({ assets, children, scripts }) => {
         const evt = getRequestEvent()
-        const locale = evt ? localeFromRequest(evt.request) : "en"
+        const locale = evt ? localeFromRequest(evt.request) : "ru"
 
         return (
           <html lang={tag(locale)} dir={dir(locale)} data-locale={locale}>

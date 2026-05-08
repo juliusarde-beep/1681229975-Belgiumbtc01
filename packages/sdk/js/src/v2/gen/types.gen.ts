@@ -75,6 +75,7 @@ export type Event =
   | EventSessionNextCompactionEnded
   | EventServerConnected
   | EventGlobalDisposed
+  | EventProviderCredentialInvalidated
 
 export type OAuth = {
   type: "oauth"
@@ -838,6 +839,7 @@ export type GlobalEvent = {
     | EventSessionNextCompactionEnded
     | EventServerConnected
     | EventGlobalDisposed
+    | EventProviderCredentialInvalidated
     | SyncEventMessageUpdated
     | SyncEventMessageRemoved
     | SyncEventMessagePartUpdated
@@ -1137,13 +1139,11 @@ export type Config = {
   default_agent?: string
   username?: string
   mode?: {
-    build?: AgentConfig
-    plan?: AgentConfig
+    ask?: AgentConfig
     [key: string]: AgentConfig | undefined
   }
   agent?: {
-    plan?: AgentConfig
-    build?: AgentConfig
+    ask?: AgentConfig
     general?: AgentConfig
     explore?: AgentConfig
     title?: AgentConfig
@@ -2964,6 +2964,15 @@ export type EventGlobalDisposed = {
   }
 }
 
+export type EventProviderCredentialInvalidated = {
+  id: string
+  type: "provider.credential.invalidated"
+  properties: {
+    providerID: string
+    reason: "unauthorized" | "forbidden"
+  }
+}
+
 export type SessionInfo = {
   id: string
   parentID?: string
@@ -3396,6 +3405,38 @@ export type GlobalDisposeResponses = {
 }
 
 export type GlobalDisposeResponse = GlobalDisposeResponses[keyof GlobalDisposeResponses]
+
+export type GlobalProviderTestData = {
+  body?: {
+    providerID: string
+    apiKey?: string
+  }
+  path?: never
+  query?: never
+  url: "/global/provider/test"
+}
+
+export type GlobalProviderTestErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type GlobalProviderTestError = GlobalProviderTestErrors[keyof GlobalProviderTestErrors]
+
+export type GlobalProviderTestResponses = {
+  /**
+   * Probe result
+   */
+  200: {
+    ok: boolean
+    status?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    message?: string
+  }
+}
+
+export type GlobalProviderTestResponse = GlobalProviderTestResponses[keyof GlobalProviderTestResponses]
 
 export type EventSubscribeData = {
   body?: never
@@ -6636,6 +6677,82 @@ export type ExperimentalWorkspaceWarpResponses = {
 export type ExperimentalWorkspaceWarpResponse =
   ExperimentalWorkspaceWarpResponses[keyof ExperimentalWorkspaceWarpResponses]
 
+export type ExperimentalWorkspaceBitbucketTestData = {
+  body?: {
+    baseUrl: string
+    token: string
+    tlsSkipVerify?: boolean
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/workspace/bitbucket/test"
+}
+
+export type ExperimentalWorkspaceBitbucketTestErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ExperimentalWorkspaceBitbucketTestError =
+  ExperimentalWorkspaceBitbucketTestErrors[keyof ExperimentalWorkspaceBitbucketTestErrors]
+
+export type ExperimentalWorkspaceBitbucketTestResponses = {
+  /**
+   * Connection result
+   */
+  200: {
+    ok: boolean
+    status?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    version?: string
+    displayName?: string
+    message?: string
+  }
+}
+
+export type ExperimentalWorkspaceBitbucketTestResponse =
+  ExperimentalWorkspaceBitbucketTestResponses[keyof ExperimentalWorkspaceBitbucketTestResponses]
+
+export type ExperimentalWorkspaceBitbucketCredentialCreateData = {
+  body?: {
+    baseUrl: string
+    token: string
+    credentialID?: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/workspace/bitbucket/credential"
+}
+
+export type ExperimentalWorkspaceBitbucketCredentialCreateErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ExperimentalWorkspaceBitbucketCredentialCreateError =
+  ExperimentalWorkspaceBitbucketCredentialCreateErrors[keyof ExperimentalWorkspaceBitbucketCredentialCreateErrors]
+
+export type ExperimentalWorkspaceBitbucketCredentialCreateResponses = {
+  /**
+   * Credential stored
+   */
+  200: {
+    credentialID: string
+  }
+}
+
+export type ExperimentalWorkspaceBitbucketCredentialCreateResponse =
+  ExperimentalWorkspaceBitbucketCredentialCreateResponses[keyof ExperimentalWorkspaceBitbucketCredentialCreateResponses]
+
 export type ExperimentalWorkspaceBitbucketProjectsSearchData = {
   body?: {
     baseUrl: string
@@ -6760,6 +6877,40 @@ export type ExperimentalWorkspaceBitbucketDefaultBranchResponses = {
 
 export type ExperimentalWorkspaceBitbucketDefaultBranchResponse =
   ExperimentalWorkspaceBitbucketDefaultBranchResponses[keyof ExperimentalWorkspaceBitbucketDefaultBranchResponses]
+
+export type ExperimentalWorkspaceExtraUpdateData = {
+  body?: {
+    extra: unknown
+  }
+  path: {
+    id: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/workspace/{id}/extra"
+}
+
+export type ExperimentalWorkspaceExtraUpdateErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ExperimentalWorkspaceExtraUpdateError =
+  ExperimentalWorkspaceExtraUpdateErrors[keyof ExperimentalWorkspaceExtraUpdateErrors]
+
+export type ExperimentalWorkspaceExtraUpdateResponses = {
+  /**
+   * Workspace updated
+   */
+  200: Workspace
+}
+
+export type ExperimentalWorkspaceExtraUpdateResponse =
+  ExperimentalWorkspaceExtraUpdateResponses[keyof ExperimentalWorkspaceExtraUpdateResponses]
 
 export type PtyConnectData = {
   body?: never

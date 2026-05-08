@@ -2,8 +2,11 @@ import { Config } from "@/config/config"
 import { BusEvent } from "@/bus/bus-event"
 import { SyncEvent } from "@/sync"
 import "@/server/event"
+import "@/provider/event"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
+import { zod } from "@/util/effect-zod"
+import { withStatics } from "@/util/schema"
 import { described } from "./metadata"
 
 const GlobalHealth = Schema.Struct({
@@ -23,7 +26,19 @@ export const GlobalPaths = {
   event: "/global/event",
   config: "/global/config",
   dispose: "/global/dispose",
+  providerTest: "/global/provider/test",
 } as const
+
+export const GlobalProviderTestInput = Schema.Struct({
+  providerID: Schema.String,
+  apiKey: Schema.optional(Schema.String),
+}).pipe(withStatics((s) => ({ zod: zod(s) })))
+
+export const GlobalProviderTestResult = Schema.Struct({
+  ok: Schema.Boolean,
+  status: Schema.optional(Schema.Number),
+  message: Schema.optional(Schema.String),
+}).pipe(withStatics((s) => ({ zod: zod(s) })))
 
 export const GlobalApi = HttpApi.make("global").add(
   HttpApiGroup.make("global")
@@ -73,6 +88,18 @@ export const GlobalApi = HttpApi.make("global").add(
           identifier: "global.dispose",
           summary: "Dispose instance",
           description: "Clean up and dispose all OpenCode instances, releasing all resources.",
+        }),
+      ),
+      HttpApiEndpoint.post("providerTest", GlobalPaths.providerTest, {
+        payload: GlobalProviderTestInput,
+        success: described(GlobalProviderTestResult, "Probe result"),
+        error: HttpApiError.BadRequest,
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.provider.test",
+          summary: "Probe provider credential",
+          description:
+            "Probe a provider with the supplied API key (or stored credential) and report whether the upstream accepts it.",
         }),
       ),
     )

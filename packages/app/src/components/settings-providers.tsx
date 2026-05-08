@@ -103,6 +103,11 @@ export const SettingsProviders: Component = () => {
       })
   }
 
+  const reconnect = async (providerID: string) => {
+    await globalSDK.client.auth.remove({ providerID }).catch(() => undefined)
+    dialog.show(() => <DialogConnectProvider provider={providerID} rejected />)
+  }
+
   const disconnect = async (providerID: string, name: string) => {
     if (isConfigCustom(providerID)) {
       await globalSDK.client.auth.remove({ providerID }).catch(() => undefined)
@@ -162,9 +167,16 @@ export const SettingsProviders: Component = () => {
                         </span>
                       }
                     >
-                      <Button size="large" variant="ghost" onClick={() => void disconnect(item.id, item.name)}>
-                        {language.t("common.disconnect")}
-                      </Button>
+                      <div class="flex items-center gap-2">
+                        <Show when={item.id === "alfagen"}>
+                          <Button size="large" variant="ghost" onClick={() => void reconnect(item.id)}>
+                            {language.t("common.reconnect")}
+                          </Button>
+                        </Show>
+                        <Button size="large" variant="ghost" onClick={() => void disconnect(item.id, item.name)}>
+                          {language.t("common.disconnect")}
+                        </Button>
+                      </div>
                     </Show>
                   </div>
                 )}

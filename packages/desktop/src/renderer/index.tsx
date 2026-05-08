@@ -220,6 +220,12 @@ const createPlatform = (): Platform => {
       await window.api.setWslConfig({ enabled })
     },
 
+    getTlsSkipVerify: () => window.api.getTlsSkipVerify().catch(() => false),
+
+    setTlsSkipVerify: async (enabled) => {
+      await window.api.setTlsSkipVerify(enabled)
+    },
+
     getDefaultServer: async () => {
       const url = await window.api.getDefaultServerUrl().catch(() => null)
       if (!url) return null

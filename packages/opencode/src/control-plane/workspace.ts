@@ -457,9 +457,12 @@ export const layer = Layer.effect(
     const create = Effect.fn("Workspace.create")(function* (input: CreateInput) {
       const id = WorkspaceID.ascending(input.id)
       const adapter = getAdapter(input.projectID, input.type)
-      const userName = input.name && input.name.length > 0 ? input.name : ""
+      // Pass an empty name into the adapter so its `deriveName(extra)` fallback
+      // can produce a human-readable label (e.g. "<host>: <project>/<slug>").
+      // Only when the adapter returns nothing meaningful do we fall back to the
+      // random slug, instead of force-injecting it up front.
       const config = yield* EffectBridge.fromPromise(() =>
-        adapter.configure({ ...input, id, name: userName, directory: null, extra: input.extra ?? null }),
+        adapter.configure({ ...input, id, name: "", directory: null, extra: input.extra ?? null }),
       )
 
       const info: Info = {
