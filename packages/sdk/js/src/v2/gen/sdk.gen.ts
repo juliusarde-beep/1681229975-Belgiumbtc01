@@ -30,6 +30,8 @@ import type {
   ExperimentalResourceListResponses,
   ExperimentalSessionListResponses,
   ExperimentalWorkspaceAdapterListResponses,
+  ExperimentalWorkspaceBitbucketBranchesListErrors,
+  ExperimentalWorkspaceBitbucketBranchesListResponses,
   ExperimentalWorkspaceBitbucketCredentialCreateErrors,
   ExperimentalWorkspaceBitbucketCredentialCreateResponses,
   ExperimentalWorkspaceBitbucketDefaultBranchErrors,
@@ -1052,6 +1054,63 @@ export class Repos extends HeyApiClient {
   }
 }
 
+export class Branches extends HeyApiClient {
+  /**
+   * List Bitbucket branches
+   *
+   * List branches of a Bitbucket Server repository, optionally filtered by name.
+   */
+  public list<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      baseUrl?: string
+      token?: string
+      credentialID?: string
+      tlsSkipVerify?: boolean
+      projectKey?: string
+      repoSlug?: string
+      query?: string
+      limit?: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "baseUrl" },
+            { in: "body", key: "token" },
+            { in: "body", key: "credentialID" },
+            { in: "body", key: "tlsSkipVerify" },
+            { in: "body", key: "projectKey" },
+            { in: "body", key: "repoSlug" },
+            { in: "body", key: "query" },
+            { in: "body", key: "limit" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalWorkspaceBitbucketBranchesListResponses,
+      ExperimentalWorkspaceBitbucketBranchesListErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/workspace/bitbucket/branches",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
 export class Bitbucket extends HeyApiClient {
   /**
    * Test Bitbucket connection
@@ -1162,6 +1221,11 @@ export class Bitbucket extends HeyApiClient {
   private _repos?: Repos
   get repos(): Repos {
     return (this._repos ??= new Repos({ client: this.client }))
+  }
+
+  private _branches?: Branches
+  get branches(): Branches {
+    return (this._branches ??= new Branches({ client: this.client }))
   }
 }
 

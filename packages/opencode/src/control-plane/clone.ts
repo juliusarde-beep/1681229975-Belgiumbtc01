@@ -157,6 +157,41 @@ export async function searchRepos(
     .map((row) => ({ slug: row.slug, name: row.name, defaultBranch: row.defaultBranch?.displayId }))
 }
 
+export interface BranchSummary {
+  readonly displayId: string
+  readonly isDefault: boolean
+}
+
+export async function listBranches(
+  connection: ConnectionInfo,
+  credential: Credential,
+  repo: Pick<RepoSpec, "project" | "slug">,
+  query: string | undefined,
+  limit: number,
+  abort?: AbortSignal,
+): Promise<BranchSummary[]> {
+  const params = new URLSearchParams()
+  if (query && query.length > 0) params.set("filterText", query)
+  params.set("limit", String(Math.min(Math.max(limit, 1), 200)))
+  const json = await bitbucketGet<{
+    values?: Array<{ displayId?: string; id?: string; isDefault?: boolean }>
+  }>(
+    connection,
+    credential,
+    `/rest/api/latest/projects/${encodeURIComponent(repo.project)}/repos/${encodeURIComponent(repo.slug)}/branches?${params.toString()}`,
+    abort,
+  )
+  return (json?.values ?? [])
+    .map((row) => {
+      const display =
+        row.displayId ??
+        (row.id && row.id.startsWith("refs/heads/") ? row.id.slice("refs/heads/".length) : undefined)
+      if (!display) return undefined
+      return { displayId: display, isDefault: Boolean(row.isDefault) } satisfies BranchSummary
+    })
+    .filter((row): row is BranchSummary => row !== undefined)
+}
+
 function archiveUrl(connection: ConnectionInfo, repo: RepoSpec): string {
   const base = connection.baseUrl.replace(/\/+$/, "")
   const branch = encodeURIComponent(`refs/heads/${repo.branch}`)
@@ -189,6 +224,40 @@ async function cloneWithGit(
     GIT_ASKPASS: "/bin/echo",
   }
   if (connection.tlsSkipVerify) env.GIT_SSL_NO_VERIFY = "true"
+
+  // If the working tree is already a git repo, prefer fetch+checkout over
+  // a full reclone — keeps the existing .git/ history when the user only
+  // changed the branch.
+  if (
+    repo.branch.length > 0 &&
+    (await Filesystem.exists(path.join(target, ".git")))
+  ) {
+    try {
+      const headerArgs = ["-c", `http.extraHeader=Authorization: Bearer ${credential.token}`]
+      await Process.run(["git", ...headerArgs, "fetch", "--depth=1", "origin", repo.branch], {
+        cwd: target,
+        env,
+        abort,
+      })
+      await Process.run(["git", "checkout", "-B", repo.branch, `origin/${repo.branch}`], {
+        cwd: target,
+        env,
+        abort,
+      })
+      await Process.run(["git", "remote", "set-url", "origin", cleanUrl], {
+        cwd: target,
+        nothrow: true,
+      }).catch(() => undefined)
+      return
+    } catch (err) {
+      log.info("git fetch+checkout failed, falling back to full reclone", {
+        repo: `${repo.project}/${repo.slug}`,
+        branch: repo.branch,
+        message: redactSecret((err as Error).message ?? "", credential.token),
+      })
+      await rmrf(target).catch(() => undefined)
+    }
+  }
 
   await ensureDir(path.dirname(target))
 
@@ -318,6 +387,9 @@ async function cloneOne(
     return { method: "git" }
   }
   log.info("git binary not found, falling back to REST archive", { repo: `${repo.project}/${repo.slug}` })
+  // Archive can't do incremental updates — wipe before re-extract so a
+  // branch-switch on a no-git workspace produces a fresh tree.
+  await rmrf(target).catch(() => undefined)
   await cloneViaArchive(connection, credential, repo, target, abort)
   return { method: "archive" }
 }
@@ -329,6 +401,13 @@ export interface CloneAllOptions {
   readonly directory: string
   readonly concurrency?: number
   readonly abort?: AbortSignal
+  /**
+   * Per-subdir flag list. When `true`, the existing target directory is
+   * processed (re-cloned / re-fetched) instead of being skipped. Used by
+   * `Workspace.updateExtra` to apply branch / slug changes without
+   * deleting unrelated repos in the workspace.
+   */
+  readonly refresh?: ReadonlyArray<boolean>
 }
 
 export async function cloneAll(opts: CloneAllOptions): Promise<void> {
@@ -336,9 +415,12 @@ export async function cloneAll(opts: CloneAllOptions): Promise<void> {
   await ensureDir(opts.directory)
 
   const queue: RepoSpec[] = []
-  for (const repo of opts.repos) {
+  for (let i = 0; i < opts.repos.length; i++) {
+    const repo = opts.repos[i]
     const target = path.join(opts.directory, repo.subdir)
-    if (await Filesystem.exists(target)) continue
+    const exists = await Filesystem.exists(target)
+    const wantRefresh = opts.refresh?.[i] === true
+    if (exists && !wantRefresh) continue
     queue.push(repo)
   }
 

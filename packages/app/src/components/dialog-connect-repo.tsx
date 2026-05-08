@@ -12,6 +12,7 @@ import { useLanguage } from "@/context/language"
 import { useServer } from "@/context/server"
 import {
   BitbucketApi,
+  parseBitbucketUrl,
   type BitbucketExtra,
   type RepoSpec,
   type WorkspaceInfo,
@@ -34,6 +35,13 @@ function isValidUrl(value: string) {
 
 export const DialogConnectRepo: Component<{
   workspace?: WorkspaceInfo
+  /**
+   * Append-mode: target an existing workspace and add a new repo entry to
+   * its `extra.repos[]` instead of creating a new workspace. The dialog
+   * hides the baseUrl/token/ephemeral controls and submits a single repo
+   * row through `BitbucketApi.updateExtra`.
+   */
+  appendTo?: WorkspaceInfo
   ephemeral?: boolean
   onConnected?: (workspace: WorkspaceInfo) => void
   invalidate?: () => void
@@ -44,13 +52,20 @@ export const DialogConnectRepo: Component<{
   const httpServer = () => serverCtx.current?.http
 
   const editing = !!props.workspace
-  const initialExtra = (props.workspace?.extra as BitbucketExtra | null) ?? null
+  const appending = !!props.appendTo
+  const appendExtra = (props.appendTo?.extra as BitbucketExtra | null) ?? null
+  const initialExtra = (props.workspace?.extra as BitbucketExtra | null) ?? appendExtra ?? null
+
+  // In append-mode: start with a single empty repo row instead of pre-filling
+  // with the existing workspace's repos (those are not edited here).
+  const initialRepos = appending ? [defaultRepo()] : (initialExtra?.repos ?? [defaultRepo()]).map((r) => ({ ...r }))
 
   const [store, setStore] = createStore({
     baseUrl: initialExtra?.baseUrl ?? "",
     token: "",
+    pasteUrl: "",
     tlsSkipVerify: initialExtra?.tlsSkipVerify ?? false,
-    repos: (initialExtra?.repos ?? [defaultRepo()]).map((r) => ({ ...r })) as FormRepo[],
+    repos: initialRepos as FormRepo[],
     ephemeral: props.ephemeral ?? initialExtra?.ephemeral ?? false,
   })
 
@@ -60,13 +75,30 @@ export const DialogConnectRepo: Component<{
 
   const baseUrlValid = () => isValidUrl(store.baseUrl)
 
-  const tokenRequired = () => !editing
+  // append-mode reuses the parent workspace's stored credential — no token
+  // input; editing-mode keeps the existing credential by default.
+  const tokenRequired = () => !editing && !appending
   const canSubmit = () => {
-    if (!baseUrlValid()) return false
+    if (!appending && !baseUrlValid()) return false
     if (tokenRequired() && store.token.trim().length === 0) return false
     if (store.repos.length === 0) return false
     // Branch is optional now — server resolves the default if empty.
     return store.repos.every((r) => r.project.trim() && r.slug.trim())
+  }
+
+  const applyPastedUrl = (raw: string) => {
+    const parsed = parseBitbucketUrl(raw)
+    if (!parsed) return false
+    if (!appending && !store.baseUrl) setStore("baseUrl", parsed.baseUrl)
+    const head = store.repos[0] ?? defaultRepo()
+    const next: FormRepo = {
+      project: head.project || parsed.project,
+      slug: head.slug || parsed.slug,
+      branch: head.branch || (parsed.branch ?? ""),
+      subdir: head.subdir || parsed.slug,
+    }
+    setStore("repos", 0, next)
+    return true
   }
 
   const updateRepo = (index: number, key: keyof FormRepo, value: string) => {
@@ -197,6 +229,24 @@ export const DialogConnectRepo: Component<{
       const server = httpServer()
       if (!server) throw new Error("No server")
 
+      const inputRepos: RepoSpec[] = store.repos.map((r) => ({
+        project: r.project.trim(),
+        slug: r.slug.trim(),
+        branch: r.branch.trim(),
+        subdir: (r.subdir.trim() || r.slug.trim()),
+      }))
+
+      // Append-mode: keep existing workspace's credentials/baseUrl, push new
+      // repos onto its extra.repos[], and PATCH /extra.
+      if (appending && props.appendTo && appendExtra) {
+        const merged: BitbucketExtra = {
+          ...appendExtra,
+          repos: [...appendExtra.repos, ...inputRepos],
+        }
+        const updated = await BitbucketApi.updateExtra(server, props.appendTo.id, merged)
+        return updated ?? props.appendTo
+      }
+
       let credentialID = initialExtra?.credentialID
       if (store.token.trim().length > 0) {
         const stored = await BitbucketApi.storeCredential(
@@ -209,17 +259,10 @@ export const DialogConnectRepo: Component<{
       }
       if (!credentialID) throw new Error(language.t("dialog.repository.error.tokenRequired"))
 
-      const repos: RepoSpec[] = store.repos.map((r) => ({
-        project: r.project.trim(),
-        slug: r.slug.trim(),
-        branch: r.branch.trim(),
-        subdir: (r.subdir.trim() || r.slug.trim()),
-      }))
-
       const extra: BitbucketExtra = {
         kind: "bitbucket",
         baseUrl: store.baseUrl.replace(/\/+$/, ""),
-        repos,
+        repos: inputRepos,
         credentialID,
         ephemeral: store.ephemeral,
         tlsSkipVerify: store.tlsSkipVerify || undefined,
@@ -235,9 +278,11 @@ export const DialogConnectRepo: Component<{
       showToast({
         variant: "success",
         icon: "circle-check",
-        title: editing
-          ? language.t("dialog.repository.toast.updated.title")
-          : language.t("dialog.repository.toast.connected.title"),
+        title: appending
+          ? language.t("dialog.repository.toast.appended.title")
+          : editing
+            ? language.t("dialog.repository.toast.updated.title")
+            : language.t("dialog.repository.toast.connected.title"),
       })
       props.invalidate?.()
       props.onConnected?.(workspace)
@@ -258,9 +303,11 @@ export const DialogConnectRepo: Component<{
         aria-label={language.t("common.goBack")}
       />
       <span>
-        {editing
-          ? language.t("dialog.repository.edit.title")
-          : language.t("dialog.repository.connect.title")}
+        {appending
+          ? language.t("dialog.repository.append.title")
+          : editing
+            ? language.t("dialog.repository.edit.title")
+            : language.t("dialog.repository.connect.title")}
       </span>
     </div>
   )
@@ -279,51 +326,65 @@ export const DialogConnectRepo: Component<{
           <div class="flex flex-col gap-4">
             <TextField
               autofocus
-              type="url"
-              label={language.t("dialog.repository.baseUrl")}
-              description={language.t("dialog.repository.baseUrl.description")}
-              placeholder="https://bitbucket.example.com"
-              value={store.baseUrl}
-              onChange={(v) => setStore("baseUrl", v)}
-              disabled={editing}
+              type="text"
+              label={language.t("dialog.repository.pasteLink")}
+              description={language.t("dialog.repository.pasteLink.description")}
+              placeholder="https://bitbucket.example.com/projects/PROJ/repos/repo/browse"
+              value={store.pasteUrl}
+              onChange={(v) => {
+                setStore("pasteUrl", v)
+                applyPastedUrl(v)
+              }}
             />
 
-            <TextField
-              type="password"
-              label={language.t("dialog.repository.token")}
-              description={
-                editing
-                  ? language.t("dialog.repository.token.description.edit")
-                  : language.t("dialog.repository.token.description")
-              }
-              placeholder={language.t("dialog.repository.token.placeholder")}
-              value={store.token}
-              onChange={(v) => setStore("token", v)}
-            />
+            <Show when={!appending}>
+              <TextField
+                type="url"
+                label={language.t("dialog.repository.baseUrl")}
+                description={language.t("dialog.repository.baseUrl.description")}
+                placeholder="https://bitbucket.example.com"
+                value={store.baseUrl}
+                onChange={(v) => setStore("baseUrl", v)}
+                disabled={editing}
+              />
 
-            <div class="flex items-center justify-between gap-3">
-              <div class="flex flex-col">
-                <span class="text-12-medium text-text-strong">
-                  {language.t("dialog.repository.tlsSkipVerify")}
-                </span>
-                <span class="text-12-regular text-text-weak">
-                  {language.t("dialog.repository.tlsSkipVerify.description")}
-                </span>
-              </div>
-              <Switch checked={store.tlsSkipVerify} onChange={(v) => setStore("tlsSkipVerify", v)} />
-            </div>
+              <TextField
+                type="password"
+                label={language.t("dialog.repository.token")}
+                description={
+                  editing
+                    ? language.t("dialog.repository.token.description.edit")
+                    : language.t("dialog.repository.token.description")
+                }
+                placeholder={language.t("dialog.repository.token.placeholder")}
+                value={store.token}
+                onChange={(v) => setStore("token", v)}
+              />
 
-            <div class="flex items-center justify-between gap-3">
-              <div class="flex flex-col">
-                <span class="text-12-medium text-text-strong">
-                  {language.t("dialog.repository.ephemeral.label")}
-                </span>
-                <span class="text-12-regular text-text-weak">
-                  {language.t("dialog.repository.ephemeral.description")}
-                </span>
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex flex-col">
+                  <span class="text-12-medium text-text-strong">
+                    {language.t("dialog.repository.tlsSkipVerify")}
+                  </span>
+                  <span class="text-12-regular text-text-weak">
+                    {language.t("dialog.repository.tlsSkipVerify.description")}
+                  </span>
+                </div>
+                <Switch checked={store.tlsSkipVerify} onChange={(v) => setStore("tlsSkipVerify", v)} />
               </div>
-              <Switch checked={store.ephemeral} onChange={(v) => setStore("ephemeral", v)} />
-            </div>
+
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex flex-col">
+                  <span class="text-12-medium text-text-strong">
+                    {language.t("dialog.repository.ephemeral.label")}
+                  </span>
+                  <span class="text-12-regular text-text-weak">
+                    {language.t("dialog.repository.ephemeral.description")}
+                  </span>
+                </div>
+                <Switch checked={store.ephemeral} onChange={(v) => setStore("ephemeral", v)} />
+              </div>
+            </Show>
 
             <div class="flex items-center gap-2">
               <Button
@@ -331,7 +392,7 @@ export const DialogConnectRepo: Component<{
                 variant="secondary"
                 size="normal"
                 onClick={() => testMutation.mutate()}
-                disabled={!baseUrlValid() || store.token.trim().length === 0 || testMutation.isPending}
+                disabled={appending || !baseUrlValid() || store.token.trim().length === 0 || testMutation.isPending}
               >
                 {testMutation.isPending
                   ? language.t("dialog.repository.testing")

@@ -15,6 +15,7 @@ import {
   type WorkspaceInfo,
 } from "@/utils/bitbucket-api"
 import { DialogConnectRepo } from "./dialog-connect-repo"
+import { DialogSwitchBranch } from "./dialog-switch-branch"
 import { SettingsList } from "./settings-list"
 
 const QUERY_KEY = ["bitbucket-workspaces"] as const
@@ -191,6 +192,38 @@ export const SettingsRepositories: Component = () => {
                             {language.t("settings.repositories.attach")}
                           </Button>
                         </Show>
+                        <Button
+                          size="normal"
+                          variant="ghost"
+                          onClick={() =>
+                            dialog.show(() => (
+                              <DialogSwitchBranch
+                                workspace={workspace}
+                                invalidate={() =>
+                                  void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+                                }
+                              />
+                            ))
+                          }
+                        >
+                          {language.t("settings.repositories.action.switchBranch")}
+                        </Button>
+                        <Button
+                          size="normal"
+                          variant="ghost"
+                          onClick={() =>
+                            dialog.show(() => (
+                              <DialogConnectRepo
+                                appendTo={workspace}
+                                invalidate={() =>
+                                  void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+                                }
+                              />
+                            ))
+                          }
+                        >
+                          {language.t("settings.repositories.add")}
+                        </Button>
                         <Button size="normal" variant="ghost" onClick={() => openEdit(workspace)}>
                           {language.t("common.edit")}
                         </Button>

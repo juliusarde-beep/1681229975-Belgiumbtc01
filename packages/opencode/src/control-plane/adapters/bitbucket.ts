@@ -67,16 +67,40 @@ export const BitbucketAdapter: WorkspaceAdapter = {
     }
   },
 
-  async create(info) {
+  async create(info, _env, from) {
     const extra = decodeBitbucketExtra(info.extra)
     const directory = info.directory ?? workspaceDirectory(info.projectID, info.id)
     const credential = await resolveCredential(extra.credentialID)
     const { clone } = await loadDeps()
+
+    // When `from` is supplied this is an update — re-clone only the repos
+    // whose branch/slug/project changed (others have already been cloned
+    // and just sit on disk). The new ones are cloned fresh because the
+    // target directory doesn't yet exist.
+    let refresh: boolean[] | undefined
+    if (from) {
+      const prev = safeDecodeExtra(from.extra)
+      const prevByKey = new Map<string, BitbucketRepo>()
+      for (const r of prev?.repos ?? []) {
+        prevByKey.set(`${r.subdir}`, r)
+      }
+      refresh = extra.repos.map((next) => {
+        const previous = prevByKey.get(next.subdir)
+        if (!previous) return false // brand new — let cloneAll's exists check handle it
+        return (
+          previous.project !== next.project ||
+          previous.slug !== next.slug ||
+          previous.branch !== next.branch
+        )
+      })
+    }
+
     await clone.cloneAll({
       connection: { baseUrl: extra.baseUrl, tlsSkipVerify: extra.tlsSkipVerify },
       credential,
       repos: extra.repos,
       directory,
+      refresh,
     })
   },
 

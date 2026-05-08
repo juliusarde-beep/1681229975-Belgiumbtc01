@@ -1437,7 +1437,7 @@ export default function Layout(props: ParentProps) {
     })
   }
 
-  async function chooseProject() {
+  async function chooseFolderImpl() {
     function resolve(result: string | string[] | null) {
       if (Array.isArray(result)) {
         for (const directory of result) {
@@ -1465,6 +1465,28 @@ export default function Layout(props: ParentProps) {
         )
       })
     }
+  }
+
+  function chooseRepository() {
+    const run = ++dialogRun
+    void import("@/components/dialog-connect-repo").then((x) => {
+      if (dialogDead || dialogRun !== run) return
+      dialog.show(() => <x.DialogConnectRepo />)
+    })
+  }
+
+  async function chooseProject() {
+    const run = ++dialogRun
+    const x = await import("@/components/dialog-pick-kind")
+    if (dialogDead || dialogRun !== run) return
+    dialog.show(() => (
+      <x.DialogPickKind
+        onPick={(kind) => {
+          if (kind === "folder") void chooseFolderImpl()
+          else chooseRepository()
+        }}
+      />
+    ))
   }
 
   const deleteWorkspace = async (root: string, directory: string, leaveDeletedWorkspace = false) => {

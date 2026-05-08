@@ -91,6 +91,23 @@ export const BitbucketDefaultBranchResult = Schema.Struct({
   branch: Schema.optional(Schema.String),
 })
 
+export const BitbucketListBranchesPayload = Schema.Struct({
+  ...BitbucketCredentialRef,
+  projectKey: Schema.String,
+  repoSlug: Schema.String,
+  query: Schema.optional(Schema.String),
+  limit: Schema.optional(Schema.Int),
+})
+
+export const BitbucketListBranchesResult = Schema.Struct({
+  values: Schema.Array(
+    Schema.Struct({
+      displayId: Schema.String,
+      isDefault: Schema.Boolean,
+    }),
+  ),
+})
+
 export const WorkspacePaths = {
   adapters: `${root}/adapter`,
   list: root,
@@ -102,6 +119,7 @@ export const WorkspacePaths = {
   bitbucketProjects: `${root}/bitbucket/projects`,
   bitbucketRepos: `${root}/bitbucket/repos`,
   bitbucketDefaultBranch: `${root}/bitbucket/default-branch`,
+  bitbucketBranches: `${root}/bitbucket/branches`,
   extra: `${root}/:id/extra`,
 } as const
 
@@ -223,6 +241,17 @@ export const WorkspaceApi = HttpApi.make("workspace")
             identifier: "experimental.workspace.bitbucket.defaultBranch",
             summary: "Get repository default branch",
             description: "Resolve the default branch for a Bitbucket Server repository via REST.",
+          }),
+        ),
+        HttpApiEndpoint.post("bitbucketBranches", WorkspacePaths.bitbucketBranches, {
+          payload: BitbucketListBranchesPayload,
+          success: described(BitbucketListBranchesResult, "Branch list"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.workspace.bitbucket.branches.list",
+            summary: "List Bitbucket branches",
+            description: "List branches of a Bitbucket Server repository, optionally filtered by name.",
           }),
         ),
         HttpApiEndpoint.patch("extra", WorkspacePaths.extra, {

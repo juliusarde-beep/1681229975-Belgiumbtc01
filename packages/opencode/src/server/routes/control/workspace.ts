@@ -11,7 +11,7 @@ import { Instance } from "@/project/instance"
 import { errors } from "../../error"
 import { lazy } from "@/util/lazy"
 import { Auth } from "@/auth"
-import { getDefaultBranch, searchProjects, searchRepos, testConnection } from "@/control-plane/clone"
+import { getDefaultBranch, listBranches, searchProjects, searchRepos, testConnection } from "@/control-plane/clone"
 import { BITBUCKET_AUTH_KEY_PREFIX } from "@/control-plane/adapters/bitbucket"
 import { randomUUID } from "crypto"
 
@@ -302,6 +302,60 @@ export const WorkspaceRoutes = lazy(() =>
           body.projectKey,
           body.query,
           body.limit ?? 25,
+        )
+        return c.json({ values })
+      },
+    )
+    .post(
+      "/bitbucket/branches",
+      describeRoute({
+        summary: "List Bitbucket branches",
+        description: "List branches of a Bitbucket Server repository, optionally filtered by name.",
+        operationId: "experimental.workspace.bitbucket.branches.list",
+        responses: {
+          200: {
+            description: "Branch list",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  z.object({
+                    values: z.array(
+                      z.object({
+                        displayId: z.string(),
+                        isDefault: z.boolean(),
+                      }),
+                    ),
+                  }),
+                ),
+              },
+            },
+          },
+          ...errors(400),
+        },
+      }),
+      validator(
+        "json",
+        z.object({
+          baseUrl: z.string().url(),
+          token: z.string().optional(),
+          credentialID: z.string().optional(),
+          tlsSkipVerify: z.boolean().optional(),
+          projectKey: z.string().min(1),
+          repoSlug: z.string().min(1),
+          query: z.string().optional(),
+          limit: z.number().int().positive().max(200).optional(),
+        }),
+      ),
+      async (c) => {
+        const body = c.req.valid("json")
+        const credential = await resolveBitbucketCredential(body)
+        if (!credential) return c.json({ values: [] })
+        const values = await listBranches(
+          { baseUrl: body.baseUrl, tlsSkipVerify: body.tlsSkipVerify },
+          credential,
+          { project: body.projectKey, slug: body.repoSlug },
+          body.query,
+          body.limit ?? 50,
         )
         return c.json({ values })
       },

@@ -6878,6 +6878,50 @@ export type ExperimentalWorkspaceBitbucketDefaultBranchResponses = {
 export type ExperimentalWorkspaceBitbucketDefaultBranchResponse =
   ExperimentalWorkspaceBitbucketDefaultBranchResponses[keyof ExperimentalWorkspaceBitbucketDefaultBranchResponses]
 
+export type ExperimentalWorkspaceBitbucketBranchesListData = {
+  body?: {
+    baseUrl: string
+    token?: string
+    credentialID?: string
+    tlsSkipVerify?: boolean
+    projectKey: string
+    repoSlug: string
+    query?: string
+    limit?: number
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/workspace/bitbucket/branches"
+}
+
+export type ExperimentalWorkspaceBitbucketBranchesListErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ExperimentalWorkspaceBitbucketBranchesListError =
+  ExperimentalWorkspaceBitbucketBranchesListErrors[keyof ExperimentalWorkspaceBitbucketBranchesListErrors]
+
+export type ExperimentalWorkspaceBitbucketBranchesListResponses = {
+  /**
+   * Branch list
+   */
+  200: {
+    values: Array<{
+      displayId: string
+      isDefault: boolean
+    }>
+  }
+}
+
+export type ExperimentalWorkspaceBitbucketBranchesListResponse =
+  ExperimentalWorkspaceBitbucketBranchesListResponses[keyof ExperimentalWorkspaceBitbucketBranchesListResponses]
+
 export type ExperimentalWorkspaceExtraUpdateData = {
   body?: {
     extra: unknown

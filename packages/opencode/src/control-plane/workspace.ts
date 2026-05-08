@@ -877,6 +877,8 @@ export const layer = Layer.effect(
       const row = yield* db((db) => db.select().from(WorkspaceTable).where(eq(WorkspaceTable.id, id)).get())
       if (!row) return
 
+      const previous = fromRow(row)
+
       yield* db((db) =>
         db
           .update(WorkspaceTable)
@@ -886,16 +888,39 @@ export const layer = Layer.effect(
       )
 
       const info = fromRow({ ...row, extra })
-      yield* Effect.catchCause(
-        Effect.gen(function* () {
-          const adapter = getAdapter(info.projectID, info.type)
-          yield* EffectBridge.fromPromise(() => adapter.create(info, {}))
-        }),
-        (cause) =>
-          Effect.sync(() => {
-            log.warn("workspace updateExtra adapter create failed", { workspaceID: id, cause })
+
+      // Mark workspace as connecting again — the adapter may need to re-clone.
+      setStatus(info.id, "connecting")
+
+      const bridge = yield* EffectBridge.make()
+      bridge.fork(
+        EffectBridge.fromPromise(async () => {
+          try {
+            const adapter = getAdapter(info.projectID, info.type)
+            await adapter.create(info, {}, previous)
+            return { ok: true as const }
+          } catch (error) {
+            return { ok: false as const, error }
+          }
+        }).pipe(
+          Effect.flatMap((result) => {
+            if (result.ok) {
+              return startSync(info).pipe(
+                Effect.catchCause((cause: unknown) =>
+                  Effect.sync(() => {
+                    log.warn("workspace updateExtra startSync failed", { workspaceID: id, cause })
+                    setStatus(info.id, "error")
+                  }),
+                ),
+              )
+            }
+            log.warn("workspace updateExtra adapter create failed", { workspaceID: id, error: result.error })
+            setStatus(info.id, "error")
+            return Effect.void
           }),
+        ),
       )
+
       return info
     })
 

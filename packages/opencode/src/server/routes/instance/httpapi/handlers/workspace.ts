@@ -2,7 +2,7 @@ import { listAdapters } from "@/control-plane/adapters"
 import { Workspace } from "@/control-plane/workspace"
 import { Auth } from "@/auth"
 import { BITBUCKET_AUTH_KEY_PREFIX } from "@/control-plane/adapters/bitbucket"
-import { getDefaultBranch, searchProjects, searchRepos, testConnection } from "@/control-plane/clone"
+import { getDefaultBranch, listBranches, searchProjects, searchRepos, testConnection } from "@/control-plane/clone"
 import * as InstanceState from "@/effect/instance-state"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
@@ -11,6 +11,7 @@ import { InstanceHttpApi } from "../api"
 import {
   BitbucketCredentialPayload,
   BitbucketDefaultBranchPayload,
+  BitbucketListBranchesPayload,
   BitbucketSearchProjectsPayload,
   BitbucketSearchReposPayload,
   BitbucketTestPayload,
@@ -121,6 +122,23 @@ export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspac
       return { branch }
     })
 
+    const bitbucketBranches = Effect.fn("WorkspaceHttpApi.bitbucketBranches")(function* (ctx: {
+      payload: typeof BitbucketListBranchesPayload.Type
+    }) {
+      const credential = yield* resolveCredential(ctx.payload)
+      if (!credential) return { values: [] }
+      const values = yield* Effect.promise(() =>
+        listBranches(
+          { baseUrl: ctx.payload.baseUrl, tlsSkipVerify: ctx.payload.tlsSkipVerify },
+          credential,
+          { project: ctx.payload.projectKey, slug: ctx.payload.repoSlug },
+          ctx.payload.query,
+          ctx.payload.limit ?? 50,
+        ),
+      )
+      return { values }
+    })
+
     const bitbucketTest = Effect.fn("WorkspaceHttpApi.bitbucketTest")(function* (ctx: {
       payload: typeof BitbucketTestPayload.Type
     }) {
@@ -165,6 +183,7 @@ export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspac
       .handle("bitbucketProjects", bitbucketProjects)
       .handle("bitbucketRepos", bitbucketRepos)
       .handle("bitbucketDefaultBranch", bitbucketDefaultBranch)
+      .handle("bitbucketBranches", bitbucketBranches)
       .handle("bitbucketTest", bitbucketTest)
       .handle("bitbucketCredential", bitbucketCredential)
       .handle("extra", extra)
