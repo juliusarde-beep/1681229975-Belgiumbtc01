@@ -52,6 +52,40 @@ function repoUrl(connection: ConnectionInfo, repo: RepoSpec): string {
   return `${base}/scm/${repo.project}/${repo.slug}.git`
 }
 
+export async function getDefaultBranch(
+  connection: ConnectionInfo,
+  credential: Credential,
+  repo: Pick<RepoSpec, "project" | "slug">,
+  abort?: AbortSignal,
+): Promise<string | undefined> {
+  const base = connection.baseUrl.replace(/\/+$/, "")
+  const url = `${base}/rest/api/latest/projects/${encodeURIComponent(repo.project)}/repos/${encodeURIComponent(repo.slug)}/branches/default`
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 8000)
+  const composite = abort
+    ? (() => {
+        if (abort.aborted) controller.abort()
+        else abort.addEventListener("abort", () => controller.abort(), { once: true })
+        return controller.signal
+      })()
+    : controller.signal
+  try {
+    const response = await fetch(url, {
+      headers: authHeader(credential),
+      signal: composite,
+    })
+    if (!response.ok) return undefined
+    const json = (await response.json()) as { displayId?: string; id?: string }
+    if (json.displayId && json.displayId.length > 0) return json.displayId
+    if (json.id && json.id.startsWith("refs/heads/")) return json.id.slice("refs/heads/".length)
+    return undefined
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function archiveUrl(connection: ConnectionInfo, repo: RepoSpec): string {
   const base = connection.baseUrl.replace(/\/+$/, "")
   const branch = encodeURIComponent(`refs/heads/${repo.branch}`)
@@ -95,43 +129,48 @@ async function cloneWithGit(
     "--depth=1",
   ]
 
+  const cloneWithBranch = async (branchName: string) =>
+    Process.run([...baseArgs, "--single-branch", "--branch", branchName, cleanUrl, target], { env, abort })
+  const cloneAnyHead = async () => Process.run([...baseArgs, cleanUrl, target], { env, abort })
+
   const wantsBranch = repo.branch.length > 0
-  const withBranch = wantsBranch
-    ? [...baseArgs, "--single-branch", "--branch", repo.branch, cleanUrl, target]
-    : [...baseArgs, cleanUrl, target]
 
   try {
-    await Process.run(withBranch, { env, abort })
+    if (wantsBranch) {
+      await cloneWithBranch(repo.branch)
+    } else {
+      await cloneAnyHead()
+    }
   } catch (err) {
     const message = (err as Error).message ?? ""
     const branchMissing =
-      wantsBranch &&
-      /Remote branch .* not found in upstream/i.test(message)
-    if (branchMissing) {
-      // The user-supplied (or default-"main") branch doesn't exist on this
-      // repo — common on Bitbucket Server installs that still default to
-      // `master`. Fall back to letting git pick the remote HEAD.
-      log.info("requested branch missing, retrying with repo default", {
-        repo: `${repo.project}/${repo.slug}`,
-        branch: repo.branch,
-      })
-      await rmrf(target).catch(() => undefined)
-      try {
-        await Process.run([...baseArgs, cleanUrl, target], { env, abort })
-      } catch (retryErr) {
-        await rmrf(target).catch(() => undefined)
-        throw new CloneError(
-          `git clone failed for ${repo.project}/${repo.slug}: ${redactSecret((retryErr as Error).message, credential.token)}`,
-          repo,
-          retryErr,
-        )
-      }
-    } else {
+      wantsBranch && /Remote branch .* not found in upstream/i.test(message)
+    if (!branchMissing) {
       await rmrf(target).catch(() => undefined)
       throw new CloneError(
         `git clone failed for ${repo.project}/${repo.slug}@${repo.branch}: ${redactSecret(message, credential.token)}`,
         repo,
         err,
+      )
+    }
+    await rmrf(target).catch(() => undefined)
+    log.info("requested branch missing, asking Bitbucket Server for the repo default", {
+      repo: `${repo.project}/${repo.slug}`,
+      requested: repo.branch,
+    })
+    const fallback = await getDefaultBranch(connection, credential, repo, abort)
+    try {
+      if (fallback && fallback !== repo.branch) {
+        await cloneWithBranch(fallback)
+      } else {
+        await cloneAnyHead()
+      }
+    } catch (retryErr) {
+      await rmrf(target).catch(() => undefined)
+      throw new CloneError(
+        `git clone failed for ${repo.project}/${repo.slug}${fallback ? `@${fallback}` : ""}: ${redactSecret((retryErr as Error).message, credential.token)}`,
+        repo,
+        retryErr,
       )
     }
   }
