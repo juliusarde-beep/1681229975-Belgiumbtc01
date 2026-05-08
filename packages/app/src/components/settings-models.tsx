@@ -3,12 +3,18 @@ import { ProviderIcon } from "@opencode-ai/ui/provider-icon"
 import { Switch } from "@opencode-ai/ui/switch"
 import { Icon } from "@opencode-ai/ui/icon"
 import { IconButton } from "@opencode-ai/ui/icon-button"
+import { Tag } from "@opencode-ai/ui/tag"
 import { TextField } from "@opencode-ai/ui/text-field"
+import { useDialog } from "@opencode-ai/ui/context/dialog"
 import { type Component, For, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useModels } from "@/context/models"
+import { useGlobalSync } from "@/context/global-sync"
 import { popularProviders } from "@/hooks/use-providers"
+import { DialogEditModel } from "./dialog-edit-model"
 import { SettingsList } from "./settings-list"
+
+const HARDCODED_PROVIDERS = new Set(["alfagen"])
 
 type ModelItem = ReturnType<ReturnType<typeof useModels>["list"]>[number]
 
@@ -34,6 +40,13 @@ const ListEmptyState: Component<{ message: string; filter: string }> = (props) =
 export const SettingsModels: Component = () => {
   const language = useLanguage()
   const models = useModels()
+  const dialog = useDialog()
+  const globalSync = useGlobalSync()
+
+  const isModified = (providerID: string, modelID: string) =>
+    Boolean(globalSync.data.config.provider?.[providerID]?.models?.[modelID])
+
+  const isEditable = (providerID: string) => HARDCODED_PROVIDERS.has(providerID)
 
   const list = useFilteredList<ModelItem>({
     items: (_filter) => models.list(),
@@ -107,10 +120,25 @@ export const SettingsModels: Component = () => {
                         const key = { providerID: item.provider.id, modelID: item.id }
                         return (
                           <div class="flex flex-wrap items-center justify-between gap-4 py-3 border-b border-border-weak-base last:border-none">
-                            <div class="min-w-0">
-                              <span class="text-14-regular text-text-strong truncate block">{item.name}</span>
+                            <div class="flex items-center gap-2 min-w-0">
+                              <span class="text-14-regular text-text-strong truncate">{item.name}</span>
+                              <Show when={isModified(item.provider.id, item.id)}>
+                                <Tag>{language.t("settings.models.tag.modified")}</Tag>
+                              </Show>
                             </div>
-                            <div class="flex-shrink-0">
+                            <div class="flex-shrink-0 flex items-center gap-2">
+                              <Show when={isEditable(item.provider.id)}>
+                                <IconButton
+                                  icon="pencil-line"
+                                  variant="ghost"
+                                  aria-label={language.t("settings.models.action.edit")}
+                                  onClick={() =>
+                                    dialog.show(() => (
+                                      <DialogEditModel providerID={item.provider.id} modelID={item.id} />
+                                    ))
+                                  }
+                                />
+                              </Show>
                               <Switch
                                 checked={models.visible(key)}
                                 onChange={(checked) => {

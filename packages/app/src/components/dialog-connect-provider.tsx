@@ -17,7 +17,7 @@ import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
 import { useProviders } from "@/hooks/use-providers"
 
-export function DialogConnectProvider(props: { provider: string }) {
+export function DialogConnectProvider(props: { provider: string; rejected?: boolean }) {
   const dialog = useDialog()
   const globalSync = useGlobalSync()
   const globalSDK = useGlobalSDK()
@@ -393,11 +393,13 @@ export function DialogConnectProvider(props: { provider: string }) {
   function ApiAuthView() {
     const [formStore, setFormStore] = createStore({
       value: "",
-      error: undefined as string | undefined,
+      error: props.rejected ? language.t("provider.connect.apiKey.rejected") : (undefined as string | undefined),
+      validating: false,
     })
 
     async function handleSubmit(e: SubmitEvent) {
       e.preventDefault()
+      if (formStore.validating) return
 
       const form = e.currentTarget as HTMLFormElement
       const formData = new FormData(form)
@@ -409,6 +411,27 @@ export function DialogConnectProvider(props: { provider: string }) {
       }
 
       setFormStore("error", undefined)
+      setFormStore("validating", true)
+
+      try {
+        const probe = await globalSDK.client.global.provider.test({ providerID: props.provider, apiKey })
+        if (!probe.data?.ok) {
+          const status = probe.data?.status
+          const message =
+            status === 401 || status === 403
+              ? language.t("provider.connect.apiKey.rejected")
+              : (probe.data?.message ?? language.t("provider.connect.apiKey.unreachable"))
+          setFormStore("error", message)
+          return
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        setFormStore("error", language.t("provider.connect.apiKey.unreachable") + (message ? `: ${message}` : ""))
+        return
+      } finally {
+        setFormStore("validating", false)
+      }
+
       await globalSDK.client.auth.set({
         providerID: props.provider,
         auth: {
@@ -453,8 +476,14 @@ export function DialogConnectProvider(props: { provider: string }) {
             validationState={formStore.error ? "invalid" : undefined}
             error={formStore.error}
           />
-          <Button class="w-auto" type="submit" size="large" variant="primary">
-            {language.t("common.continue")}
+          <Button
+            class="w-auto"
+            type="submit"
+            size="large"
+            variant="primary"
+            disabled={formStore.validating}
+          >
+            {formStore.validating ? language.t("common.checking") : language.t("common.continue")}
           </Button>
         </form>
       </div>
