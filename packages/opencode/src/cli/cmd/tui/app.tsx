@@ -76,6 +76,7 @@ function rendererConfig(_config: TuiConfig.Resolved): CliRendererConfig {
   return {
     externalOutputMode: "passthrough",
     targetFps: 60,
+    widthMethod: _config.width_method,
     gatherStats: false,
     exitOnCtrlC: false,
     useKittyKeyboard: {},
