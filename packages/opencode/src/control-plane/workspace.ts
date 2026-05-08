@@ -457,15 +457,16 @@ export const layer = Layer.effect(
     const create = Effect.fn("Workspace.create")(function* (input: CreateInput) {
       const id = WorkspaceID.ascending(input.id)
       const adapter = getAdapter(input.projectID, input.type)
+      const userName = input.name && input.name.length > 0 ? input.name : ""
       const config = yield* EffectBridge.fromPromise(() =>
-        adapter.configure({ ...input, id, name: Slug.create(), directory: null, extra: input.extra ?? null }),
+        adapter.configure({ ...input, id, name: userName, directory: null, extra: input.extra ?? null }),
       )
 
       const info: Info = {
         id,
         type: config.type,
         branch: config.branch ?? null,
-        name: config.name ?? null,
+        name: config.name && config.name.length > 0 ? config.name : Slug.create(),
         directory: config.directory ?? null,
         extra: config.extra ?? null,
         projectID: input.projectID,

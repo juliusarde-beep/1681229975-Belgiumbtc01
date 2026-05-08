@@ -14,12 +14,64 @@ export const WarpPayload = Schema.Struct({
   sessionID: Workspace.SessionWarpInput.fields.sessionID,
 })
 
+const BitbucketCredentialRef = {
+  baseUrl: Schema.String,
+  token: Schema.optional(Schema.String),
+  credentialID: Schema.optional(Schema.String),
+  tlsSkipVerify: Schema.optional(Schema.Boolean),
+}
+
+export const BitbucketSearchProjectsPayload = Schema.Struct({
+  ...BitbucketCredentialRef,
+  query: Schema.optional(Schema.String),
+  limit: Schema.optional(Schema.Int),
+})
+
+export const BitbucketSearchProjectsResult = Schema.Struct({
+  values: Schema.Array(
+    Schema.Struct({
+      key: Schema.String,
+      name: Schema.String,
+    }),
+  ),
+})
+
+export const BitbucketSearchReposPayload = Schema.Struct({
+  ...BitbucketCredentialRef,
+  projectKey: Schema.String,
+  query: Schema.optional(Schema.String),
+  limit: Schema.optional(Schema.Int),
+})
+
+export const BitbucketSearchReposResult = Schema.Struct({
+  values: Schema.Array(
+    Schema.Struct({
+      slug: Schema.String,
+      name: Schema.String,
+      defaultBranch: Schema.optional(Schema.String),
+    }),
+  ),
+})
+
+export const BitbucketDefaultBranchPayload = Schema.Struct({
+  ...BitbucketCredentialRef,
+  projectKey: Schema.String,
+  repoSlug: Schema.String,
+})
+
+export const BitbucketDefaultBranchResult = Schema.Struct({
+  branch: Schema.optional(Schema.String),
+})
+
 export const WorkspacePaths = {
   adapters: `${root}/adapter`,
   list: root,
   status: `${root}/status`,
   remove: `${root}/:id`,
   warp: `${root}/warp`,
+  bitbucketProjects: `${root}/bitbucket/projects`,
+  bitbucketRepos: `${root}/bitbucket/repos`,
+  bitbucketDefaultBranch: `${root}/bitbucket/default-branch`,
 } as const
 
 export const WorkspaceApi = HttpApi.make("workspace")
@@ -84,6 +136,39 @@ export const WorkspaceApi = HttpApi.make("workspace")
             identifier: "experimental.workspace.warp",
             summary: "Warp session into workspace",
             description: "Move a session's sync history into the target workspace, or detach it to the local project.",
+          }),
+        ),
+        HttpApiEndpoint.post("bitbucketProjects", WorkspacePaths.bitbucketProjects, {
+          payload: BitbucketSearchProjectsPayload,
+          success: described(BitbucketSearchProjectsResult, "Project list"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.workspace.bitbucket.projects.search",
+            summary: "Search Bitbucket projects",
+            description: "List projects on the Bitbucket Server installation, optionally filtered by name.",
+          }),
+        ),
+        HttpApiEndpoint.post("bitbucketRepos", WorkspacePaths.bitbucketRepos, {
+          payload: BitbucketSearchReposPayload,
+          success: described(BitbucketSearchReposResult, "Repository list"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.workspace.bitbucket.repos.search",
+            summary: "Search Bitbucket repositories",
+            description: "List repositories within a Bitbucket Server project, optionally filtered by name.",
+          }),
+        ),
+        HttpApiEndpoint.post("bitbucketDefaultBranch", WorkspacePaths.bitbucketDefaultBranch, {
+          payload: BitbucketDefaultBranchPayload,
+          success: described(BitbucketDefaultBranchResult, "Default branch (if any)"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.workspace.bitbucket.defaultBranch",
+            summary: "Get repository default branch",
+            description: "Resolve the default branch for a Bitbucket Server repository via REST.",
           }),
         ),
       )

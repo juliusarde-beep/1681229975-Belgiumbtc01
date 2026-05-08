@@ -114,4 +114,50 @@ export const BitbucketApi = {
   warpSession(server: ServerConnection.HttpBase, sessionID: string, workspaceID: string | null) {
     return request<void>(server, "POST", "/experimental/workspace/warp", { id: workspaceID, sessionID })
   },
+
+  searchProjects(
+    server: ServerConnection.HttpBase,
+    input: { baseUrl: string; token?: string; credentialID?: string; tlsSkipVerify?: boolean; query?: string; limit?: number },
+  ) {
+    return request<{ values: Array<{ key: string; name: string }> }>(
+      server,
+      "POST",
+      "/experimental/workspace/bitbucket/projects",
+      input,
+    )
+  },
+
+  searchRepos(
+    server: ServerConnection.HttpBase,
+    input: {
+      baseUrl: string
+      token?: string
+      credentialID?: string
+      tlsSkipVerify?: boolean
+      projectKey: string
+      query?: string
+      limit?: number
+    },
+  ) {
+    return request<{ values: Array<{ slug: string; name: string; defaultBranch?: string }> }>(
+      server,
+      "POST",
+      "/experimental/workspace/bitbucket/repos",
+      input,
+    )
+  },
+
+  defaultBranch(
+    server: ServerConnection.HttpBase,
+    input: {
+      baseUrl: string
+      token?: string
+      credentialID?: string
+      tlsSkipVerify?: boolean
+      projectKey: string
+      repoSlug: string
+    },
+  ) {
+    return request<{ branch?: string }>(server, "POST", "/experimental/workspace/bitbucket/default-branch", input)
+  },
 }

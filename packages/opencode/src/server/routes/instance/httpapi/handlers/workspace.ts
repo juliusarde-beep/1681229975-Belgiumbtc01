@@ -1,10 +1,31 @@
 import { listAdapters } from "@/control-plane/adapters"
 import { Workspace } from "@/control-plane/workspace"
+import { Auth } from "@/auth"
+import { BITBUCKET_AUTH_KEY_PREFIX } from "@/control-plane/adapters/bitbucket"
+import { getDefaultBranch, searchProjects, searchRepos } from "@/control-plane/clone"
 import * as InstanceState from "@/effect/instance-state"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
-import { CreatePayload, WarpPayload } from "../groups/workspace"
+import {
+  BitbucketDefaultBranchPayload,
+  BitbucketSearchProjectsPayload,
+  BitbucketSearchReposPayload,
+  CreatePayload,
+  WarpPayload,
+} from "../groups/workspace"
+
+function resolveCredential(input: { token?: string; credentialID?: string }) {
+  return Effect.gen(function* () {
+    if (input.token && input.token.length > 0) return { token: input.token }
+    if (!input.credentialID) return undefined
+    const stored = yield* Auth.Service.use((svc) =>
+      svc.get(BITBUCKET_AUTH_KEY_PREFIX + input.credentialID!),
+    ).pipe(Effect.catch(() => Effect.succeed(undefined)))
+    if (!stored || stored.type !== "api") return undefined
+    return { token: stored.key }
+  })
+}
 
 export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspace", (handlers) =>
   Effect.gen(function* () {
@@ -48,6 +69,54 @@ export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspac
         .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
     })
 
+    const bitbucketProjects = Effect.fn("WorkspaceHttpApi.bitbucketProjects")(function* (ctx: {
+      payload: typeof BitbucketSearchProjectsPayload.Type
+    }) {
+      const credential = yield* resolveCredential(ctx.payload)
+      if (!credential) return { values: [] }
+      const values = yield* Effect.promise(() =>
+        searchProjects(
+          { baseUrl: ctx.payload.baseUrl, tlsSkipVerify: ctx.payload.tlsSkipVerify },
+          credential,
+          ctx.payload.query,
+          ctx.payload.limit ?? 25,
+        ),
+      )
+      return { values }
+    })
+
+    const bitbucketRepos = Effect.fn("WorkspaceHttpApi.bitbucketRepos")(function* (ctx: {
+      payload: typeof BitbucketSearchReposPayload.Type
+    }) {
+      const credential = yield* resolveCredential(ctx.payload)
+      if (!credential) return { values: [] }
+      const values = yield* Effect.promise(() =>
+        searchRepos(
+          { baseUrl: ctx.payload.baseUrl, tlsSkipVerify: ctx.payload.tlsSkipVerify },
+          credential,
+          ctx.payload.projectKey,
+          ctx.payload.query,
+          ctx.payload.limit ?? 25,
+        ),
+      )
+      return { values }
+    })
+
+    const bitbucketDefaultBranch = Effect.fn("WorkspaceHttpApi.bitbucketDefaultBranch")(function* (ctx: {
+      payload: typeof BitbucketDefaultBranchPayload.Type
+    }) {
+      const credential = yield* resolveCredential(ctx.payload)
+      if (!credential) return {}
+      const branch = yield* Effect.promise(() =>
+        getDefaultBranch(
+          { baseUrl: ctx.payload.baseUrl, tlsSkipVerify: ctx.payload.tlsSkipVerify },
+          credential,
+          { project: ctx.payload.projectKey, slug: ctx.payload.repoSlug },
+        ),
+      )
+      return { branch }
+    })
+
     return handlers
       .handle("adapters", adapters)
       .handle("list", list)
@@ -55,5 +124,8 @@ export const workspaceHandlers = HttpApiBuilder.group(InstanceHttpApi, "workspac
       .handle("status", status)
       .handle("remove", remove)
       .handle("warp", warp)
+      .handle("bitbucketProjects", bitbucketProjects)
+      .handle("bitbucketRepos", bitbucketRepos)
+      .handle("bitbucketDefaultBranch", bitbucketDefaultBranch)
   }),
 )

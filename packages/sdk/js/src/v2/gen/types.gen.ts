@@ -6636,6 +6636,131 @@ export type ExperimentalWorkspaceWarpResponses = {
 export type ExperimentalWorkspaceWarpResponse =
   ExperimentalWorkspaceWarpResponses[keyof ExperimentalWorkspaceWarpResponses]
 
+export type ExperimentalWorkspaceBitbucketProjectsSearchData = {
+  body?: {
+    baseUrl: string
+    token?: string
+    credentialID?: string
+    tlsSkipVerify?: boolean
+    query?: string
+    limit?: number
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/workspace/bitbucket/projects"
+}
+
+export type ExperimentalWorkspaceBitbucketProjectsSearchErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ExperimentalWorkspaceBitbucketProjectsSearchError =
+  ExperimentalWorkspaceBitbucketProjectsSearchErrors[keyof ExperimentalWorkspaceBitbucketProjectsSearchErrors]
+
+export type ExperimentalWorkspaceBitbucketProjectsSearchResponses = {
+  /**
+   * Project list
+   */
+  200: {
+    values: Array<{
+      key: string
+      name: string
+    }>
+  }
+}
+
+export type ExperimentalWorkspaceBitbucketProjectsSearchResponse =
+  ExperimentalWorkspaceBitbucketProjectsSearchResponses[keyof ExperimentalWorkspaceBitbucketProjectsSearchResponses]
+
+export type ExperimentalWorkspaceBitbucketReposSearchData = {
+  body?: {
+    baseUrl: string
+    token?: string
+    credentialID?: string
+    tlsSkipVerify?: boolean
+    projectKey: string
+    query?: string
+    limit?: number
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/workspace/bitbucket/repos"
+}
+
+export type ExperimentalWorkspaceBitbucketReposSearchErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ExperimentalWorkspaceBitbucketReposSearchError =
+  ExperimentalWorkspaceBitbucketReposSearchErrors[keyof ExperimentalWorkspaceBitbucketReposSearchErrors]
+
+export type ExperimentalWorkspaceBitbucketReposSearchResponses = {
+  /**
+   * Repository list
+   */
+  200: {
+    values: Array<{
+      slug: string
+      name: string
+      defaultBranch?: string
+    }>
+  }
+}
+
+export type ExperimentalWorkspaceBitbucketReposSearchResponse =
+  ExperimentalWorkspaceBitbucketReposSearchResponses[keyof ExperimentalWorkspaceBitbucketReposSearchResponses]
+
+export type ExperimentalWorkspaceBitbucketDefaultBranchData = {
+  body?: {
+    baseUrl: string
+    token?: string
+    credentialID?: string
+    tlsSkipVerify?: boolean
+    projectKey: string
+    repoSlug: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/workspace/bitbucket/default-branch"
+}
+
+export type ExperimentalWorkspaceBitbucketDefaultBranchErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type ExperimentalWorkspaceBitbucketDefaultBranchError =
+  ExperimentalWorkspaceBitbucketDefaultBranchErrors[keyof ExperimentalWorkspaceBitbucketDefaultBranchErrors]
+
+export type ExperimentalWorkspaceBitbucketDefaultBranchResponses = {
+  /**
+   * Default branch (if any)
+   */
+  200: {
+    branch?: string
+  }
+}
+
+export type ExperimentalWorkspaceBitbucketDefaultBranchResponse =
+  ExperimentalWorkspaceBitbucketDefaultBranchResponses[keyof ExperimentalWorkspaceBitbucketDefaultBranchResponses]
+
 export type PtyConnectData = {
   body?: never
   path: {

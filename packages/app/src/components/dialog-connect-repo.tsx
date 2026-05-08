@@ -5,7 +5,7 @@ import { TextField } from "@opencode-ai/ui/text-field"
 import { Switch } from "@opencode-ai/ui/switch"
 import { showToast } from "@opencode-ai/ui/toast"
 import { useMutation } from "@tanstack/solid-query"
-import { For, Show, createSignal, type Component } from "solid-js"
+import { For, Show, createMemo, createSignal, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useServer } from "@/context/server"
@@ -17,8 +17,10 @@ import {
 } from "@/utils/bitbucket-api"
 
 type FormRepo = { project: string; slug: string; branch: string; subdir: string }
+type ProjectSuggestion = { key: string; name: string }
+type RepoSuggestion = { slug: string; name: string; defaultBranch?: string }
 
-const defaultRepo = (): FormRepo => ({ project: "", slug: "", branch: "main", subdir: "" })
+const defaultRepo = (): FormRepo => ({ project: "", slug: "", branch: "", subdir: "" })
 
 function isValidUrl(value: string) {
   try {
@@ -62,7 +64,8 @@ export const DialogConnectRepo: Component<{
     if (!baseUrlValid()) return false
     if (tokenRequired() && store.token.trim().length === 0) return false
     if (store.repos.length === 0) return false
-    return store.repos.every((r) => r.project.trim() && r.slug.trim() && r.branch.trim())
+    // Branch is optional now — server resolves the default if empty.
+    return store.repos.every((r) => r.project.trim() && r.slug.trim())
   }
 
   const updateRepo = (index: number, key: keyof FormRepo, value: string) => {
@@ -70,11 +73,108 @@ export const DialogConnectRepo: Component<{
     if (key === "slug" && !store.repos[index].subdir) {
       setStore("repos", index, "subdir", value)
     }
+    if (key === "project") {
+      // Switching project invalidates the cached repo list for that row.
+      setRepoSuggestions(index, [])
+    }
+    if (key === "slug" && value.trim().length > 0) {
+      const project = store.repos[index].project.trim()
+      if (project) void resolveDefaultBranch(index, project, value.trim())
+    }
   }
 
-  const addRepo = () => setStore("repos", (rows) => [...rows, defaultRepo()])
-  const removeRepo = (index: number) =>
+  const addRepo = () => {
+    setStore("repos", (rows) => [...rows, defaultRepo()])
+    setRepoSuggestions((rows) => [...rows, []])
+  }
+  const removeRepo = (index: number) => {
     setStore("repos", (rows) => rows.filter((_, i) => i !== index))
+    setRepoSuggestions((rows) => rows.filter((_, i) => i !== index))
+  }
+
+  const credentialAvailable = () =>
+    store.token.trim().length > 0 || (initialExtra?.credentialID ?? "").length > 0
+
+  const credentialPayload = () => ({
+    baseUrl: store.baseUrl.replace(/\/+$/, ""),
+    token: store.token.trim().length > 0 ? store.token.trim() : undefined,
+    credentialID: initialExtra?.credentialID,
+    tlsSkipVerify: store.tlsSkipVerify || undefined,
+  })
+
+  const [projectSuggestions, setProjectSuggestions] = createSignal<ProjectSuggestion[]>([])
+  const [repoSuggestions, setRepoSuggestions] = createStore<RepoSuggestion[][]>(
+    store.repos.map(() => []),
+  )
+  const debouncers = new Map<string, ReturnType<typeof setTimeout>>()
+  const debounce = (key: string, ms: number, fn: () => void) => {
+    const existing = debouncers.get(key)
+    if (existing) clearTimeout(existing)
+    debouncers.set(
+      key,
+      setTimeout(() => {
+        debouncers.delete(key)
+        fn()
+      }, ms),
+    )
+  }
+
+  const loadProjects = (query: string) => {
+    debounce("projects", 250, async () => {
+      const server = httpServer()
+      if (!server || !baseUrlValid() || !credentialAvailable()) return
+      try {
+        const result = await BitbucketApi.searchProjects(server, {
+          ...credentialPayload(),
+          query: query.trim() || undefined,
+          limit: 25,
+        })
+        setProjectSuggestions(result.values)
+      } catch {
+        // Silent: suggestions are best-effort.
+      }
+    })
+  }
+
+  const loadRepos = (index: number, project: string, query: string) => {
+    if (!project) return
+    debounce(`repos:${index}`, 250, async () => {
+      const server = httpServer()
+      if (!server || !baseUrlValid() || !credentialAvailable()) return
+      try {
+        const result = await BitbucketApi.searchRepos(server, {
+          ...credentialPayload(),
+          projectKey: project,
+          query: query.trim() || undefined,
+          limit: 25,
+        })
+        setRepoSuggestions(index, result.values)
+      } catch {
+        // Silent.
+      }
+    })
+  }
+
+  const resolveDefaultBranch = async (index: number, project: string, slug: string) => {
+    if (store.repos[index].branch.trim().length > 0) return
+    const server = httpServer()
+    if (!server || !baseUrlValid() || !credentialAvailable()) return
+    try {
+      const result = await BitbucketApi.defaultBranch(server, {
+        ...credentialPayload(),
+        projectKey: project,
+        repoSlug: slug,
+      })
+      if (result.branch && store.repos[index].branch.trim().length === 0) {
+        setStore("repos", index, "branch", result.branch)
+      }
+    } catch {
+      // Best-effort.
+    }
+  }
+
+  const projectListId = createMemo(() => `bb-projects-${Math.random().toString(36).slice(2, 8)}`)
+  const repoListId = (index: number) => `bb-repos-${index}-${projectListId()}`
 
   const testMutation = useMutation(() => ({
     mutationFn: async () => {
@@ -255,6 +355,20 @@ export const DialogConnectRepo: Component<{
               {language.t("dialog.repository.repos.add")}
             </Button>
           </div>
+          <datalist id={projectListId()}>
+            <For each={projectSuggestions()}>
+              {(item) => <option value={item.key}>{item.name}</option>}
+            </For>
+          </datalist>
+          <For each={store.repos}>
+            {(_, i) => (
+              <datalist id={repoListId(i())}>
+                <For each={repoSuggestions[i()] ?? []}>
+                  {(item) => <option value={item.slug}>{item.name}</option>}
+                </For>
+              </datalist>
+            )}
+          </For>
           <div class="flex flex-col gap-3">
             <For each={store.repos}>
               {(repo, i) => (
@@ -263,17 +377,27 @@ export const DialogConnectRepo: Component<{
                     label={i() === 0 ? language.t("dialog.repository.repo.project") : undefined}
                     placeholder="PROJ"
                     value={repo.project}
-                    onChange={(v) => updateRepo(i(), "project", v)}
+                    onChange={(v) => {
+                      updateRepo(i(), "project", v)
+                      loadProjects(v)
+                    }}
+                    onFocus={() => loadProjects(repo.project)}
+                    list={projectListId()}
                   />
                   <TextField
                     label={i() === 0 ? language.t("dialog.repository.repo.slug") : undefined}
                     placeholder="my-app"
                     value={repo.slug}
-                    onChange={(v) => updateRepo(i(), "slug", v)}
+                    onChange={(v) => {
+                      updateRepo(i(), "slug", v)
+                      loadRepos(i(), repo.project.trim(), v)
+                    }}
+                    onFocus={() => loadRepos(i(), repo.project.trim(), repo.slug)}
+                    list={repoListId(i())}
                   />
                   <TextField
                     label={i() === 0 ? language.t("dialog.repository.repo.branch") : undefined}
-                    placeholder="main"
+                    placeholder="auto"
                     value={repo.branch}
                     onChange={(v) => updateRepo(i(), "branch", v)}
                   />

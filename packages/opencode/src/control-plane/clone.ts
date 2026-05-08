@@ -52,38 +52,109 @@ function repoUrl(connection: ConnectionInfo, repo: RepoSpec): string {
   return `${base}/scm/${repo.project}/${repo.slug}.git`
 }
 
+function compositeSignal(abort: AbortSignal | undefined, timeoutMs: number) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  if (abort) {
+    if (abort.aborted) controller.abort()
+    else abort.addEventListener("abort", () => controller.abort(), { once: true })
+  }
+  return { signal: controller.signal, dispose: () => clearTimeout(timer) }
+}
+
+async function bitbucketGet<T>(
+  connection: ConnectionInfo,
+  credential: Credential,
+  path: string,
+  abort?: AbortSignal,
+  timeoutMs = 8000,
+): Promise<T | undefined> {
+  const base = connection.baseUrl.replace(/\/+$/, "")
+  const { signal, dispose } = compositeSignal(abort, timeoutMs)
+  try {
+    const response = await fetch(`${base}${path}`, {
+      headers: authHeader(credential),
+      signal,
+    })
+    if (!response.ok) return undefined
+    return (await response.json()) as T
+  } catch {
+    return undefined
+  } finally {
+    dispose()
+  }
+}
+
 export async function getDefaultBranch(
   connection: ConnectionInfo,
   credential: Credential,
   repo: Pick<RepoSpec, "project" | "slug">,
   abort?: AbortSignal,
 ): Promise<string | undefined> {
-  const base = connection.baseUrl.replace(/\/+$/, "")
-  const url = `${base}/rest/api/latest/projects/${encodeURIComponent(repo.project)}/repos/${encodeURIComponent(repo.slug)}/branches/default`
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
-  const composite = abort
-    ? (() => {
-        if (abort.aborted) controller.abort()
-        else abort.addEventListener("abort", () => controller.abort(), { once: true })
-        return controller.signal
-      })()
-    : controller.signal
-  try {
-    const response = await fetch(url, {
-      headers: authHeader(credential),
-      signal: composite,
-    })
-    if (!response.ok) return undefined
-    const json = (await response.json()) as { displayId?: string; id?: string }
-    if (json.displayId && json.displayId.length > 0) return json.displayId
-    if (json.id && json.id.startsWith("refs/heads/")) return json.id.slice("refs/heads/".length)
-    return undefined
-  } catch {
-    return undefined
-  } finally {
-    clearTimeout(timer)
-  }
+  const path = `/rest/api/latest/projects/${encodeURIComponent(repo.project)}/repos/${encodeURIComponent(repo.slug)}/branches/default`
+  const json = await bitbucketGet<{ displayId?: string; id?: string }>(connection, credential, path, abort)
+  if (!json) return undefined
+  if (json.displayId && json.displayId.length > 0) return json.displayId
+  if (json.id && json.id.startsWith("refs/heads/")) return json.id.slice("refs/heads/".length)
+  return undefined
+}
+
+export interface ProjectSummary {
+  readonly key: string
+  readonly name: string
+}
+
+export async function searchProjects(
+  connection: ConnectionInfo,
+  credential: Credential,
+  query: string | undefined,
+  limit: number,
+  abort?: AbortSignal,
+): Promise<ProjectSummary[]> {
+  const params = new URLSearchParams()
+  if (query && query.length > 0) params.set("name", query)
+  params.set("limit", String(Math.min(Math.max(limit, 1), 200)))
+  const json = await bitbucketGet<{ values?: Array<{ key?: string; name?: string }> }>(
+    connection,
+    credential,
+    `/rest/api/latest/projects?${params.toString()}`,
+    abort,
+  )
+  return (json?.values ?? [])
+    .filter((row): row is { key: string; name: string } => typeof row.key === "string" && typeof row.name === "string")
+    .map((row) => ({ key: row.key, name: row.name }))
+}
+
+export interface RepoSummary {
+  readonly slug: string
+  readonly name: string
+  readonly defaultBranch?: string
+}
+
+export async function searchRepos(
+  connection: ConnectionInfo,
+  credential: Credential,
+  projectKey: string,
+  query: string | undefined,
+  limit: number,
+  abort?: AbortSignal,
+): Promise<RepoSummary[]> {
+  const params = new URLSearchParams()
+  if (query && query.length > 0) params.set("name", query)
+  params.set("limit", String(Math.min(Math.max(limit, 1), 200)))
+  const json = await bitbucketGet<{
+    values?: Array<{ slug?: string; name?: string; defaultBranch?: { displayId?: string } }>
+  }>(
+    connection,
+    credential,
+    `/rest/api/latest/projects/${encodeURIComponent(projectKey)}/repos?${params.toString()}`,
+    abort,
+  )
+  return (json?.values ?? [])
+    .filter((row): row is { slug: string; name: string; defaultBranch?: { displayId?: string } } =>
+      typeof row.slug === "string" && typeof row.name === "string",
+    )
+    .map((row) => ({ slug: row.slug, name: row.name, defaultBranch: row.defaultBranch?.displayId }))
 }
 
 function archiveUrl(connection: ConnectionInfo, repo: RepoSpec): string {

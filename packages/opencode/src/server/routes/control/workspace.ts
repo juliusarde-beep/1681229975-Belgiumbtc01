@@ -11,9 +11,22 @@ import { Instance } from "@/project/instance"
 import { errors } from "../../error"
 import { lazy } from "@/util/lazy"
 import { Auth } from "@/auth"
-import { testConnection } from "@/control-plane/clone"
+import { getDefaultBranch, searchProjects, searchRepos, testConnection } from "@/control-plane/clone"
 import { BITBUCKET_AUTH_KEY_PREFIX } from "@/control-plane/adapters/bitbucket"
 import { randomUUID } from "crypto"
+
+async function resolveBitbucketCredential(input: {
+  token?: string
+  credentialID?: string
+}): Promise<{ token: string } | undefined> {
+  if (input.token && input.token.length > 0) return { token: input.token }
+  if (!input.credentialID) return undefined
+  const stored = await AppRuntime.runPromise(
+    Auth.Service.use((svc) => svc.get(BITBUCKET_AUTH_KEY_PREFIX + input.credentialID!)),
+  ).catch(() => undefined)
+  if (!stored || stored.type !== "api") return undefined
+  return { token: stored.key }
+}
 
 export const WorkspaceRoutes = lazy(() =>
   new Hono()
@@ -191,6 +204,147 @@ export const WorkspaceRoutes = lazy(() =>
           { token: body.token },
         )
         return c.json(result)
+      },
+    )
+    .post(
+      "/bitbucket/projects",
+      describeRoute({
+        summary: "Search Bitbucket projects",
+        description: "List projects on the Bitbucket Server installation, optionally filtered by name.",
+        operationId: "experimental.workspace.bitbucket.projects.search",
+        responses: {
+          200: {
+            description: "Project list",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  z.object({
+                    values: z.array(z.object({ key: z.string(), name: z.string() })),
+                  }),
+                ),
+              },
+            },
+          },
+          ...errors(400),
+        },
+      }),
+      validator(
+        "json",
+        z.object({
+          baseUrl: z.string().url(),
+          token: z.string().optional(),
+          credentialID: z.string().optional(),
+          tlsSkipVerify: z.boolean().optional(),
+          query: z.string().optional(),
+          limit: z.number().int().positive().max(200).optional(),
+        }),
+      ),
+      async (c) => {
+        const body = c.req.valid("json")
+        const credential = await resolveBitbucketCredential(body)
+        if (!credential) return c.json({ values: [] })
+        const values = await searchProjects(
+          { baseUrl: body.baseUrl, tlsSkipVerify: body.tlsSkipVerify },
+          credential,
+          body.query,
+          body.limit ?? 25,
+        )
+        return c.json({ values })
+      },
+    )
+    .post(
+      "/bitbucket/repos",
+      describeRoute({
+        summary: "Search Bitbucket repositories",
+        description: "List repositories within a Bitbucket Server project, optionally filtered by name.",
+        operationId: "experimental.workspace.bitbucket.repos.search",
+        responses: {
+          200: {
+            description: "Repository list",
+            content: {
+              "application/json": {
+                schema: resolver(
+                  z.object({
+                    values: z.array(
+                      z.object({
+                        slug: z.string(),
+                        name: z.string(),
+                        defaultBranch: z.string().optional(),
+                      }),
+                    ),
+                  }),
+                ),
+              },
+            },
+          },
+          ...errors(400),
+        },
+      }),
+      validator(
+        "json",
+        z.object({
+          baseUrl: z.string().url(),
+          token: z.string().optional(),
+          credentialID: z.string().optional(),
+          tlsSkipVerify: z.boolean().optional(),
+          projectKey: z.string().min(1),
+          query: z.string().optional(),
+          limit: z.number().int().positive().max(200).optional(),
+        }),
+      ),
+      async (c) => {
+        const body = c.req.valid("json")
+        const credential = await resolveBitbucketCredential(body)
+        if (!credential) return c.json({ values: [] })
+        const values = await searchRepos(
+          { baseUrl: body.baseUrl, tlsSkipVerify: body.tlsSkipVerify },
+          credential,
+          body.projectKey,
+          body.query,
+          body.limit ?? 25,
+        )
+        return c.json({ values })
+      },
+    )
+    .post(
+      "/bitbucket/default-branch",
+      describeRoute({
+        summary: "Get repository default branch",
+        description: "Resolve the default branch for a Bitbucket Server repository via REST.",
+        operationId: "experimental.workspace.bitbucket.defaultBranch",
+        responses: {
+          200: {
+            description: "Default branch (if any)",
+            content: {
+              "application/json": {
+                schema: resolver(z.object({ branch: z.string().optional() })),
+              },
+            },
+          },
+          ...errors(400),
+        },
+      }),
+      validator(
+        "json",
+        z.object({
+          baseUrl: z.string().url(),
+          token: z.string().optional(),
+          credentialID: z.string().optional(),
+          tlsSkipVerify: z.boolean().optional(),
+          projectKey: z.string().min(1),
+          repoSlug: z.string().min(1),
+        }),
+      ),
+      async (c) => {
+        const body = c.req.valid("json")
+        const credential = await resolveBitbucketCredential(body)
+        if (!credential) return c.json({})
+        const branch = await getDefaultBranch(
+          { baseUrl: body.baseUrl, tlsSkipVerify: body.tlsSkipVerify },
+          credential,
+          { project: body.projectKey, slug: body.repoSlug },
+        )
+        return c.json({ branch })
       },
     )
     .post(

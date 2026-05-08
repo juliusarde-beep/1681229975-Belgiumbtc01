@@ -30,6 +30,12 @@ import type {
   ExperimentalResourceListResponses,
   ExperimentalSessionListResponses,
   ExperimentalWorkspaceAdapterListResponses,
+  ExperimentalWorkspaceBitbucketDefaultBranchErrors,
+  ExperimentalWorkspaceBitbucketDefaultBranchResponses,
+  ExperimentalWorkspaceBitbucketProjectsSearchErrors,
+  ExperimentalWorkspaceBitbucketProjectsSearchResponses,
+  ExperimentalWorkspaceBitbucketReposSearchErrors,
+  ExperimentalWorkspaceBitbucketReposSearchResponses,
   ExperimentalWorkspaceCreateErrors,
   ExperimentalWorkspaceCreateResponses,
   ExperimentalWorkspaceListResponses,
@@ -841,6 +847,177 @@ export class Adapter extends HeyApiClient {
   }
 }
 
+export class Projects extends HeyApiClient {
+  /**
+   * Search Bitbucket projects
+   *
+   * List projects on the Bitbucket Server installation, optionally filtered by name.
+   */
+  public search<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      baseUrl?: string
+      token?: string
+      credentialID?: string
+      tlsSkipVerify?: boolean
+      query?: string
+      limit?: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "baseUrl" },
+            { in: "body", key: "token" },
+            { in: "body", key: "credentialID" },
+            { in: "body", key: "tlsSkipVerify" },
+            { in: "body", key: "query" },
+            { in: "body", key: "limit" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalWorkspaceBitbucketProjectsSearchResponses,
+      ExperimentalWorkspaceBitbucketProjectsSearchErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/workspace/bitbucket/projects",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
+export class Repos extends HeyApiClient {
+  /**
+   * Search Bitbucket repositories
+   *
+   * List repositories within a Bitbucket Server project, optionally filtered by name.
+   */
+  public search<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      baseUrl?: string
+      token?: string
+      credentialID?: string
+      tlsSkipVerify?: boolean
+      projectKey?: string
+      query?: string
+      limit?: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "baseUrl" },
+            { in: "body", key: "token" },
+            { in: "body", key: "credentialID" },
+            { in: "body", key: "tlsSkipVerify" },
+            { in: "body", key: "projectKey" },
+            { in: "body", key: "query" },
+            { in: "body", key: "limit" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalWorkspaceBitbucketReposSearchResponses,
+      ExperimentalWorkspaceBitbucketReposSearchErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/workspace/bitbucket/repos",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
+export class Bitbucket extends HeyApiClient {
+  /**
+   * Get repository default branch
+   *
+   * Resolve the default branch for a Bitbucket Server repository via REST.
+   */
+  public defaultBranch<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      baseUrl?: string
+      token?: string
+      credentialID?: string
+      tlsSkipVerify?: boolean
+      projectKey?: string
+      repoSlug?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "baseUrl" },
+            { in: "body", key: "token" },
+            { in: "body", key: "credentialID" },
+            { in: "body", key: "tlsSkipVerify" },
+            { in: "body", key: "projectKey" },
+            { in: "body", key: "repoSlug" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalWorkspaceBitbucketDefaultBranchResponses,
+      ExperimentalWorkspaceBitbucketDefaultBranchErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/workspace/bitbucket/default-branch",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  private _projects?: Projects
+  get projects(): Projects {
+    return (this._projects ??= new Projects({ client: this.client }))
+  }
+
+  private _repos?: Repos
+  get repos(): Repos {
+    return (this._repos ??= new Repos({ client: this.client }))
+  }
+}
+
 export class Workspace extends HeyApiClient {
   /**
    * List workspaces
@@ -1031,6 +1208,11 @@ export class Workspace extends HeyApiClient {
   private _adapter?: Adapter
   get adapter(): Adapter {
     return (this._adapter ??= new Adapter({ client: this.client }))
+  }
+
+  private _bitbucket?: Bitbucket
+  get bitbucket(): Bitbucket {
+    return (this._bitbucket ??= new Bitbucket({ client: this.client }))
   }
 }
 
