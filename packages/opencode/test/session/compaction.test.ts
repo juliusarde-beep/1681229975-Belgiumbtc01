@@ -107,7 +107,7 @@ async function user(sessionID: SessionID, text: string) {
     id: MessageID.ascending(),
     role: "user",
     sessionID,
-    agent: "build",
+    agent: "ask",
     model: ref,
     time: { created: Date.now() },
   })
@@ -126,8 +126,8 @@ async function assistant(sessionID: SessionID, parentID: MessageID, root: string
     id: MessageID.ascending(),
     role: "assistant",
     sessionID,
-    mode: "build",
-    agent: "build",
+    mode: "ask",
+    agent: "ask",
     path: { cwd: root, root },
     cost: 0,
     tokens: {
@@ -583,7 +583,7 @@ describe("session.compaction.create", () => {
 
         yield* compact.create({
           sessionID: info.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: true,
           overflow: true,
@@ -625,7 +625,7 @@ describe("session.compaction.prune", () => {
             id: MessageID.ascending(),
             role: "user",
             sessionID: info.id,
-            agent: "build",
+            agent: "ask",
             model: ref,
             time: { created: Date.now() },
           })
@@ -640,8 +640,8 @@ describe("session.compaction.prune", () => {
             id: MessageID.ascending(),
             role: "assistant",
             sessionID: info.id,
-            mode: "build",
-            agent: "build",
+            mode: "ask",
+            agent: "ask",
             path: { cwd: dir, root: dir },
             cost: 0,
             tokens: {
@@ -678,7 +678,7 @@ describe("session.compaction.prune", () => {
               id: MessageID.ascending(),
               role: "user",
               sessionID: info.id,
-              agent: "build",
+              agent: "ask",
               model: ref,
               time: { created: Date.now() },
             })
@@ -721,7 +721,7 @@ describe("session.compaction.prune", () => {
           id: MessageID.ascending(),
           role: "user",
           sessionID: info.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           time: { created: Date.now() },
         })
@@ -736,8 +736,8 @@ describe("session.compaction.prune", () => {
           id: MessageID.ascending(),
           role: "assistant",
           sessionID: info.id,
-          mode: "build",
-          agent: "build",
+          mode: "ask",
+          agent: "ask",
           path: { cwd: dir, root: dir },
           cost: 0,
           tokens: {
@@ -774,7 +774,7 @@ describe("session.compaction.prune", () => {
             id: MessageID.ascending(),
             role: "user",
             sessionID: info.id,
-            agent: "build",
+            agent: "ask",
             model: ref,
             time: { created: Date.now() },
           })
@@ -971,7 +971,7 @@ describe("session.compaction.process", () => {
         await user(session.id, "third")
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1018,7 +1018,7 @@ describe("session.compaction.process", () => {
         const keep = await user(session.id, "tiny")
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1066,7 +1066,7 @@ describe("session.compaction.process", () => {
         await user(session.id, "y".repeat(2_000))
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1124,7 +1124,7 @@ describe("session.compaction.process", () => {
         })
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1190,7 +1190,7 @@ describe("session.compaction.process", () => {
         })
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1609,7 +1609,7 @@ describe("session.compaction.process", () => {
         await user(session.id, "and this one too")
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1660,7 +1660,7 @@ describe("session.compaction.process", () => {
         await user(session.id, "keep this turn")
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1684,7 +1684,7 @@ describe("session.compaction.process", () => {
           await user(session.id, "latest turn")
           await SessionCompaction.create({
             sessionID: session.id,
-            agent: "build",
+            agent: "ask",
             model: ref,
             auto: false,
           })
@@ -1729,7 +1729,7 @@ describe("session.compaction.process", () => {
         const u3 = await user(session.id, "three")
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1753,7 +1753,7 @@ describe("session.compaction.process", () => {
           const u4 = await user(session.id, "four")
           await SessionCompaction.create({
             sessionID: session.id,
-            agent: "build",
+            agent: "ask",
             model: ref,
             auto: false,
           })
@@ -1809,7 +1809,7 @@ describe("session.compaction.process", () => {
 
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })
@@ -1829,7 +1829,7 @@ describe("session.compaction.process", () => {
 
         await SessionCompaction.create({
           sessionID: session.id,
-          agent: "build",
+          agent: "ask",
           model: ref,
           auto: false,
         })

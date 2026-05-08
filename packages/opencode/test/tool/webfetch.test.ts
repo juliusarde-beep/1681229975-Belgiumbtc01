@@ -15,7 +15,7 @@ const ctx = {
   sessionID: SessionID.make("ses_test"),
   messageID: MessageID.make("message"),
   callID: "",
-  agent: "build",
+  agent: "ask",
   abort: AbortSignal.any([]),
   messages: [],
   metadata: () => Effect.void,

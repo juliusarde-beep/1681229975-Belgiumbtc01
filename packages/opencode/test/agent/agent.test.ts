@@ -29,43 +29,34 @@ test("returns default native agents when no config", async () => {
     fn: async () => {
       const agents = await load(tmp.path, (svc) => svc.list())
       const names = agents.map((a) => a.name)
-      expect(names).toContain("build")
-      expect(names).toContain("plan")
+      expect(names).toContain("ask")
       expect(names).toContain("general")
       expect(names).toContain("explore")
       expect(names).toContain("compaction")
       expect(names).toContain("title")
       expect(names).toContain("summary")
+      expect(names).not.toContain("build")
+      expect(names).not.toContain("plan")
     },
   })
 })
 
-test("build agent has correct default properties", async () => {
+test("ask agent has read-only permissions", async () => {
   await using tmp = await tmpdir()
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(build).toBeDefined()
-      expect(build?.mode).toBe("primary")
-      expect(build?.native).toBe(true)
-      expect(evalPerm(build, "edit")).toBe("allow")
-      expect(evalPerm(build, "bash")).toBe("allow")
-    },
-  })
-})
-
-test("plan agent denies edits except .opencode/plans/*", async () => {
-  await using tmp = await tmpdir()
-  await WithInstance.provide({
-    directory: tmp.path,
-    fn: async () => {
-      const plan = await load(tmp.path, (svc) => svc.get("plan"))
-      expect(plan).toBeDefined()
-      // Wildcard is denied
-      expect(evalPerm(plan, "edit")).toBe("deny")
-      // But specific path is allowed
-      expect(Permission.evaluate("edit", ".opencode/plans/foo.md", plan!.permission).action).toBe("allow")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(ask).toBeDefined()
+      expect(ask?.mode).toBe("primary")
+      expect(ask?.native).toBe(true)
+      expect(evalPerm(ask, "read")).toBe("allow")
+      expect(evalPerm(ask, "grep")).toBe("allow")
+      expect(evalPerm(ask, "glob")).toBe("allow")
+      expect(evalPerm(ask, "list")).toBe("allow")
+      expect(evalPerm(ask, "edit")).toBe("deny")
+      expect(evalPerm(ask, "write")).toBe("deny")
+      expect(evalPerm(ask, "bash")).toBe("deny")
     },
   })
 })
@@ -164,9 +155,9 @@ test("custom agent config overrides native agent properties", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: {
+        ask: {
           model: "anthropic/claude-3",
-          description: "Custom build agent",
+          description: "Custom ask agent",
           temperature: 0.7,
           color: "#FF0000",
         },
@@ -176,14 +167,14 @@ test("custom agent config overrides native agent properties", async () => {
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(build).toBeDefined()
-      expect(String(build?.model?.providerID)).toBe("anthropic")
-      expect(String(build?.model?.modelID)).toBe("claude-3")
-      expect(build?.description).toBe("Custom build agent")
-      expect(build?.temperature).toBe(0.7)
-      expect(build?.color).toBe("#FF0000")
-      expect(build?.native).toBe(true)
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(ask).toBeDefined()
+      expect(String(ask?.model?.providerID)).toBe("anthropic")
+      expect(String(ask?.model?.modelID)).toBe("claude-3")
+      expect(ask?.description).toBe("Custom ask agent")
+      expect(ask?.temperature).toBe(0.7)
+      expect(ask?.color).toBe("#FF0000")
+      expect(ask?.native).toBe(true)
     },
   })
 })
@@ -212,11 +203,9 @@ test("agent permission config merges with defaults", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: {
+        ask: {
           permission: {
-            bash: {
-              "rm -rf *": "deny",
-            },
+            grep: "deny",
           },
         },
       },
@@ -225,12 +214,12 @@ test("agent permission config merges with defaults", async () => {
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(build).toBeDefined()
-      // Specific pattern is denied
-      expect(Permission.evaluate("bash", "rm -rf *", build!.permission).action).toBe("deny")
-      // Edit still allowed
-      expect(evalPerm(build, "edit")).toBe("allow")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(ask).toBeDefined()
+      // Override is applied
+      expect(evalPerm(ask, "grep")).toBe("deny")
+      // Read still allowed
+      expect(evalPerm(ask, "read")).toBe("allow")
     },
   })
 })
@@ -239,16 +228,16 @@ test("global permission config applies to all agents", async () => {
   await using tmp = await tmpdir({
     config: {
       permission: {
-        bash: "deny",
+        read: "deny",
       },
     },
   })
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(build).toBeDefined()
-      expect(evalPerm(build, "bash")).toBe("deny")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(ask).toBeDefined()
+      expect(evalPerm(ask, "read")).toBe("deny")
     },
   })
 })
@@ -257,18 +246,18 @@ test("agent steps/maxSteps config sets steps property", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: { steps: 50 },
-        plan: { maxSteps: 100 },
+        ask: { steps: 50 },
+        explore: { maxSteps: 100 },
       },
     },
   })
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      const plan = await load(tmp.path, (svc) => svc.get("plan"))
-      expect(build?.steps).toBe(50)
-      expect(plan?.steps).toBe(100)
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      const explore = await load(tmp.path, (svc) => svc.get("explore"))
+      expect(ask?.steps).toBe(50)
+      expect(explore?.steps).toBe(100)
     },
   })
 })
@@ -294,15 +283,15 @@ test("agent name can be overridden", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: { name: "Builder" },
+        ask: { name: "Asker" },
       },
     },
   })
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(build?.name).toBe("Builder")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(ask?.name).toBe("Asker")
     },
   })
 })
@@ -311,15 +300,15 @@ test("agent prompt can be set from config", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: { prompt: "Custom system prompt" },
+        ask: { prompt: "Custom system prompt" },
       },
     },
   })
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(build?.prompt).toBe("Custom system prompt")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(ask?.prompt).toBe("Custom system prompt")
     },
   })
 })
@@ -328,7 +317,7 @@ test("unknown agent properties are placed into options", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: {
+        ask: {
           random_property: "hello",
           another_random: 123,
         },
@@ -338,9 +327,9 @@ test("unknown agent properties are placed into options", async () => {
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(build?.options.random_property).toBe("hello")
-      expect(build?.options.another_random).toBe(123)
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(ask?.options.random_property).toBe("hello")
+      expect(ask?.options.another_random).toBe(123)
     },
   })
 })
@@ -349,7 +338,7 @@ test("agent options merge correctly", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: {
+        ask: {
           options: {
             custom_option: true,
             another_option: "value",
@@ -361,9 +350,9 @@ test("agent options merge correctly", async () => {
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(build?.options.custom_option).toBe(true)
-      expect(build?.options.another_option).toBe("value")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(ask?.options.custom_option).toBe(true)
+      expect(ask?.options.another_option).toBe("value")
     },
   })
 })
@@ -399,7 +388,7 @@ test("multiple custom agents can be defined", async () => {
 test("Agent.list keeps the default agent first and sorts the rest by name", async () => {
   await using tmp = await tmpdir({
     config: {
-      default_agent: "plan",
+      default_agent: "ask",
       agent: {
         zebra: {
           description: "Zebra",
@@ -416,7 +405,7 @@ test("Agent.list keeps the default agent first and sorts the rest by name", asyn
     directory: tmp.path,
     fn: async () => {
       const names = (await load(tmp.path, (svc) => svc.list())).map((a) => a.name)
-      expect(names[0]).toBe("plan")
+      expect(names[0]).toBe("ask")
       expect(names.slice(1)).toEqual(names.slice(1).toSorted((a, b) => a.localeCompare(b)))
     },
   })
@@ -438,9 +427,10 @@ test("default permission includes doom_loop and external_directory as ask", asyn
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(evalPerm(build, "doom_loop")).toBe("ask")
-      expect(evalPerm(build, "external_directory")).toBe("ask")
+      // general agent inherits defaults without a wildcard override
+      const general = await load(tmp.path, (svc) => svc.get("general"))
+      expect(evalPerm(general, "doom_loop")).toBe("ask")
+      expect(evalPerm(general, "external_directory")).toBe("ask")
     },
   })
 })
@@ -450,8 +440,8 @@ test("webfetch is allowed by default", async () => {
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(evalPerm(build, "webfetch")).toBe("allow")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(evalPerm(ask, "webfetch")).toBe("allow")
     },
   })
 })
@@ -460,9 +450,9 @@ test("legacy tools config converts to permissions", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: {
+        ask: {
           tools: {
-            bash: false,
+            grep: false,
             read: false,
           },
         },
@@ -472,9 +462,9 @@ test("legacy tools config converts to permissions", async () => {
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(evalPerm(build, "bash")).toBe("deny")
-      expect(evalPerm(build, "read")).toBe("deny")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(evalPerm(ask, "grep")).toBe("deny")
+      expect(evalPerm(ask, "read")).toBe("deny")
     },
   })
 })
@@ -483,7 +473,7 @@ test("legacy tools config maps write/edit/patch to edit permission", async () =>
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: {
+        general: {
           tools: {
             write: false,
           },
@@ -494,8 +484,8 @@ test("legacy tools config maps write/edit/patch to edit permission", async () =>
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(evalPerm(build, "edit")).toBe("deny")
+      const general = await load(tmp.path, (svc) => svc.get("general"))
+      expect(evalPerm(general, "edit")).toBe("deny")
     },
   })
 })
@@ -512,10 +502,10 @@ test("Truncate.GLOB is allowed even when user denies external_directory globally
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("allow")
-      expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
-      expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("deny")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(Permission.evaluate("external_directory", Truncate.GLOB, ask!.permission).action).toBe("allow")
+      expect(Permission.evaluate("external_directory", Truncate.DIR, ask!.permission).action).toBe("deny")
+      expect(Permission.evaluate("external_directory", "/some/other/path", ask!.permission).action).toBe("deny")
     },
   })
 })
@@ -525,11 +515,11 @@ test("global tmp directory children are allowed for external_directory", async (
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
       expect(
-        Permission.evaluate("external_directory", path.join(Global.Path.tmp, "scratch"), build!.permission).action,
+        Permission.evaluate("external_directory", path.join(Global.Path.tmp, "scratch"), ask!.permission).action,
       ).toBe("allow")
-      expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("ask")
+      expect(Permission.evaluate("external_directory", "/some/other/path", ask!.permission).action).toBe("ask")
     },
   })
 })
@@ -539,7 +529,7 @@ test("Truncate.GLOB is allowed even when user denies external_directory per-agen
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: {
+        ask: {
           permission: {
             external_directory: "deny",
           },
@@ -550,10 +540,10 @@ test("Truncate.GLOB is allowed even when user denies external_directory per-agen
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("allow")
-      expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
-      expect(Permission.evaluate("external_directory", "/some/other/path", build!.permission).action).toBe("deny")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(Permission.evaluate("external_directory", Truncate.GLOB, ask!.permission).action).toBe("allow")
+      expect(Permission.evaluate("external_directory", Truncate.DIR, ask!.permission).action).toBe("deny")
+      expect(Permission.evaluate("external_directory", "/some/other/path", ask!.permission).action).toBe("deny")
     },
   })
 })
@@ -573,9 +563,9 @@ test("explicit Truncate.GLOB deny is respected", async () => {
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      const build = await load(tmp.path, (svc) => svc.get("build"))
-      expect(Permission.evaluate("external_directory", Truncate.GLOB, build!.permission).action).toBe("deny")
-      expect(Permission.evaluate("external_directory", Truncate.DIR, build!.permission).action).toBe("deny")
+      const ask = await load(tmp.path, (svc) => svc.get("ask"))
+      expect(Permission.evaluate("external_directory", Truncate.GLOB, ask!.permission).action).toBe("deny")
+      expect(Permission.evaluate("external_directory", Truncate.DIR, ask!.permission).action).toBe("deny")
     },
   })
 })
@@ -605,10 +595,10 @@ description: Permission skill.
     await WithInstance.provide({
       directory: tmp.path,
       fn: async () => {
-        const build = await load(tmp.path, (svc) => svc.get("build"))
+        const ask = await load(tmp.path, (svc) => svc.get("ask"))
         const skillDir = path.join(tmp.path, ".opencode", "skill", "perm-skill")
         const target = path.join(skillDir, "reference", "notes.md")
-        expect(Permission.evaluate("external_directory", target, build!.permission).action).toBe("allow")
+        expect(Permission.evaluate("external_directory", target, ask!.permission).action).toBe("allow")
       },
     })
   } finally {
@@ -616,28 +606,34 @@ description: Permission skill.
   }
 })
 
-test("defaultAgent returns build when no default_agent config", async () => {
+test("defaultAgent returns ask when no default_agent config", async () => {
   await using tmp = await tmpdir()
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const agent = await load(tmp.path, (svc) => svc.defaultAgent())
-      expect(agent).toBe("build")
+      expect(agent).toBe("ask")
     },
   })
 })
 
-test("defaultAgent respects default_agent config set to plan", async () => {
+test("defaultAgent respects default_agent config set to a custom primary agent", async () => {
   await using tmp = await tmpdir({
     config: {
-      default_agent: "plan",
+      default_agent: "custom_primary",
+      agent: {
+        custom_primary: {
+          description: "Custom primary",
+          mode: "primary",
+        },
+      },
     },
   })
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
       const agent = await load(tmp.path, (svc) => svc.defaultAgent())
-      expect(agent).toBe("plan")
+      expect(agent).toBe("custom_primary")
     },
   })
 })
@@ -706,37 +702,18 @@ test("defaultAgent throws when default_agent points to non-existent agent", asyn
   })
 })
 
-test("defaultAgent returns plan when build is disabled and default_agent not set", async () => {
-  await using tmp = await tmpdir({
-    config: {
-      agent: {
-        build: { disable: true },
-      },
-    },
-  })
-  await WithInstance.provide({
-    directory: tmp.path,
-    fn: async () => {
-      const agent = await load(tmp.path, (svc) => svc.defaultAgent())
-      // build is disabled, so it should return plan (next primary agent)
-      expect(agent).toBe("plan")
-    },
-  })
-})
-
 test("defaultAgent throws when all primary agents are disabled", async () => {
   await using tmp = await tmpdir({
     config: {
       agent: {
-        build: { disable: true },
-        plan: { disable: true },
+        ask: { disable: true },
       },
     },
   })
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      // build and plan are disabled, no primary-capable agents remain
+      // ask is disabled, no primary-capable visible agents remain
       await expect(load(tmp.path, (svc) => svc.defaultAgent())).rejects.toThrow("no primary visible agent found")
     },
   })

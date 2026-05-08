@@ -49,7 +49,7 @@ const seed = Effect.fn("TaskToolTest.seed")(function* (title = "Pinned") {
     id: MessageID.ascending(),
     role: "user",
     sessionID: chat.id,
-    agent: "build",
+    agent: "ask",
     model: ref,
     time: { created: Date.now() },
   })
@@ -58,8 +58,8 @@ const seed = Effect.fn("TaskToolTest.seed")(function* (title = "Pinned") {
     role: "assistant",
     parentID: user.id,
     sessionID: chat.id,
-    mode: "build",
-    agent: "build",
+    mode: "ask",
+    agent: "ask",
     cost: 0,
     path: { cwd: "/tmp", root: "/tmp" },
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -119,10 +119,10 @@ describe("tool.task", () => {
     () =>
       Effect.gen(function* () {
         const agent = yield* Agent.Service
-        const build = yield* agent.get("build")
+        const ask = yield* agent.get("ask")
         const registry = yield* ToolRegistry.Service
         const get = Effect.fnUntraced(function* () {
-          const tools = yield* registry.tools({ ...ref, agent: build })
+          const tools = yield* registry.tools({ ...ref, agent: ask })
           return tools.find((tool) => tool.id === TaskTool.id)?.description ?? ""
         })
         const first = yield* get()
@@ -161,10 +161,10 @@ describe("tool.task", () => {
     () =>
       Effect.gen(function* () {
         const agent = yield* Agent.Service
-        const build = yield* agent.get("build")
+        const ask = yield* agent.get("ask")
         const registry = yield* ToolRegistry.Service
         const description =
-          (yield* registry.tools({ ...ref, agent: build })).find((tool) => tool.id === TaskTool.id)?.description ?? ""
+          (yield* registry.tools({ ...ref, agent: ask })).find((tool) => tool.id === TaskTool.id)?.description ?? ""
 
         expect(description).toContain("- alpha: Alpha agent")
         expect(description).not.toContain("- zebra: Zebra agent")
@@ -211,7 +211,7 @@ describe("tool.task", () => {
         {
           sessionID: chat.id,
           messageID: assistant.id,
-          agent: "build",
+          agent: "ask",
           abort: new AbortController().signal,
           extra: { promptOps },
           messages: [],
@@ -247,7 +247,7 @@ describe("tool.task", () => {
           {
             sessionID: chat.id,
             messageID: assistant.id,
-            agent: "build",
+            agent: "ask",
             abort: new AbortController().signal,
             extra: { promptOps, ...extra },
             messages: [],
@@ -306,7 +306,7 @@ describe("tool.task", () => {
           {
             sessionID: chat.id,
             messageID: assistant.id,
-            agent: "build",
+            agent: "ask",
             abort: abort.signal,
             extra: { promptOps },
             messages: [],
@@ -344,7 +344,7 @@ describe("tool.task", () => {
         {
           sessionID: chat.id,
           messageID: assistant.id,
-          agent: "build",
+          agent: "ask",
           abort: new AbortController().signal,
           extra: { promptOps },
           messages: [],
@@ -382,7 +382,7 @@ describe("tool.task", () => {
           {
             sessionID: chat.id,
             messageID: assistant.id,
-            agent: "build",
+            agent: "ask",
             abort: new AbortController().signal,
             extra: { promptOps },
             messages: [],

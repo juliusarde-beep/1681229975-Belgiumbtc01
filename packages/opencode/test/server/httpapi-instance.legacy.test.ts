@@ -45,7 +45,7 @@ describe("instance HttpApi", () => {
     expect(await commands.json()).toContainEqual(expect.objectContaining({ name: "init", source: "command" }))
 
     expect(agents.status).toBe(200)
-    expect(await agents.json()).toContainEqual(expect.objectContaining({ name: "build", mode: "primary" }))
+    expect(await agents.json()).toContainEqual(expect.objectContaining({ name: "ask", mode: "primary" }))
 
     expect(skills.status).toBe(200)
     expect(await skills.json()).toBeArray()
