@@ -432,14 +432,18 @@ export function DialogConnectProvider(props: { provider: string; rejected?: bool
         setFormStore("validating", false)
       }
 
-      await globalSDK.client.auth.set({
-        providerID: props.provider,
-        auth: {
-          type: "api",
-          key: apiKey,
-        },
-      })
-      await complete()
+      try {
+        await globalSDK.client.auth.set({
+          providerID: props.provider,
+          auth: {
+            type: "api",
+            key: apiKey,
+          },
+        })
+        await complete()
+      } catch (err) {
+        setFormStore("error", formatError(err, language.t("common.requestFailed")))
+      }
     }
 
     return (

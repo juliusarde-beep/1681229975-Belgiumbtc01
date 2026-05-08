@@ -666,6 +666,11 @@ export const dict = {
   "settings.general.row.wayland.description": "Отключить X11 fallback на Wayland. Требуется перезапуск.",
   "settings.general.row.wayland.tooltip":
     "На Linux с мониторами разной частоты обновления нативный Wayland может быть стабильнее.",
+  "settings.general.row.tlsSkipVerify.title": "Пропускать проверку TLS-сертификатов",
+  "settings.general.row.tlsSkipVerify.description":
+    "Доверять любому сертификату при подключении к провайдерам и удалённым сервисам. Используйте только в доверенной корпоративной сети. Перезапустите приложение, чтобы изменение применилось.",
+  "settings.general.row.tlsSkipVerify.toast.title": "Настройка TLS сохранена",
+  "settings.general.row.tlsSkipVerify.toast.description": "Перезапустите приложение, чтобы изменение применилось.",
 
 
   "sound.option.none": "Нет",

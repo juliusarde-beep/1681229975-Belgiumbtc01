@@ -2,7 +2,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { app, utilityProcess } from "electron"
 import type { Details } from "electron"
-import { DEFAULT_SERVER_URL_KEY, WSL_ENABLED_KEY } from "./constants"
+import { DEFAULT_SERVER_URL_KEY, TLS_SKIP_VERIFY_KEY, WSL_ENABLED_KEY } from "./constants"
 import { getUserShell, loadShellEnv, mergeShellEnv } from "./shell-env"
 import { getStore } from "./store"
 import type { SqliteMigrationProgress } from "../preload/types"
@@ -53,6 +53,20 @@ export function getWslConfig(): WslConfig {
 
 export function setWslConfig(config: WslConfig) {
   getStore().set(WSL_ENABLED_KEY, config.enabled)
+}
+
+export function getTlsSkipVerify(): boolean {
+  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") return true
+  const value = getStore().get(TLS_SKIP_VERIFY_KEY)
+  return value === true
+}
+
+export function setTlsSkipVerify(enabled: boolean) {
+  if (enabled) {
+    getStore().set(TLS_SKIP_VERIFY_KEY, true)
+    return
+  }
+  getStore().delete(TLS_SKIP_VERIFY_KEY)
 }
 
 export function preferAppEnv(userDataPath: string) {
@@ -238,6 +252,7 @@ function createSidecarEnv(): Record<string, string> {
   )
   delete env.DEBUG
   if (process.platform === "linux") delete env.LD_PRELOAD
+  if (getTlsSkipVerify()) env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
   return env
 }
 

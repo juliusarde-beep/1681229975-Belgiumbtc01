@@ -63,6 +63,12 @@ export type Platform = {
   /** Set the configured WSL integration (desktop only) */
   setWslEnabled?(config: boolean): Promise<void> | void
 
+  /** Read whether TLS certificate verification is disabled (desktop only) */
+  getTlsSkipVerify?(): Promise<boolean>
+
+  /** Toggle TLS certificate verification skip (desktop only). Requires restart. */
+  setTlsSkipVerify?(enabled: boolean): Promise<void> | void
+
   /** Get the preferred display backend (desktop only) */
   getDisplayBackend?(): Promise<DisplayBackend | null> | DisplayBackend | null
 

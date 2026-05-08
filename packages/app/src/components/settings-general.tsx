@@ -136,6 +136,12 @@ export const SettingsGeneral: Component = () => {
     { initialValue: null as DisplayBackend | null },
   )
 
+  const [tlsSkipVerify, { refetch: refetchTlsSkipVerify }] = createResource(
+    () => (desktop() && platform.getTlsSkipVerify ? true : false),
+    () => Promise.resolve(platform.getTlsSkipVerify?.() ?? false).catch(() => false),
+    { initialValue: false },
+  )
+
   onMount(() => {
     void theme.loadThemes()
   })
@@ -397,6 +403,29 @@ export const SettingsGeneral: Component = () => {
             />
           </div>
         </SettingsRow>
+
+        <Show when={desktop() && platform.setTlsSkipVerify}>
+          <SettingsRow
+            title={language.t("settings.general.row.tlsSkipVerify.title")}
+            description={language.t("settings.general.row.tlsSkipVerify.description")}
+          >
+            <div data-action="settings-tls-skip-verify">
+              <Switch
+                checked={tlsSkipVerify() ?? false}
+                onChange={async (checked) => {
+                  await platform.setTlsSkipVerify?.(checked)
+                  await refetchTlsSkipVerify()
+                  showToast({
+                    variant: "success",
+                    icon: checked ? "circle-ban-sign" : "circle-check",
+                    title: language.t("settings.general.row.tlsSkipVerify.toast.title"),
+                    description: language.t("settings.general.row.tlsSkipVerify.toast.description"),
+                  })
+                }}
+              />
+            </div>
+          </SettingsRow>
+        </Show>
       </SettingsList>
     </div>
   )
