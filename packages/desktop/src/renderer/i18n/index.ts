@@ -71,7 +71,7 @@ const LOCALES: readonly Locale[] = [
 ]
 
 function detectLocale(): Locale {
-  if (typeof navigator !== "object") return "en"
+  if (typeof navigator !== "object") return "ru"
 
   const languages = navigator.languages?.length ? navigator.languages : [navigator.language]
   for (const language of languages) {
@@ -100,7 +100,7 @@ function detectLocale(): Locale {
     if (language.toLowerCase().startsWith("bs")) return "bs"
   }
 
-  return "en"
+  return "ru"
 }
 
 function parseLocale(value: unknown): Locale | null {
