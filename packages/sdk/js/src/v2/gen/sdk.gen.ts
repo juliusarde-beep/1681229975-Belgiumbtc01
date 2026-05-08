@@ -30,8 +30,14 @@ import type {
   ExperimentalResourceListResponses,
   ExperimentalSessionListResponses,
   ExperimentalWorkspaceAdapterListResponses,
+  ExperimentalWorkspaceBitbucketCredentialCreateErrors,
+  ExperimentalWorkspaceBitbucketCredentialCreateResponses,
+  ExperimentalWorkspaceBitbucketTestErrors,
+  ExperimentalWorkspaceBitbucketTestResponses,
   ExperimentalWorkspaceCreateErrors,
   ExperimentalWorkspaceCreateResponses,
+  ExperimentalWorkspaceExtraUpdateErrors,
+  ExperimentalWorkspaceExtraUpdateResponses,
   ExperimentalWorkspaceListResponses,
   ExperimentalWorkspaceRemoveErrors,
   ExperimentalWorkspaceRemoveResponses,
@@ -885,6 +891,150 @@ export class Adapter extends HeyApiClient {
   }
 }
 
+export class Credential extends HeyApiClient {
+  /**
+   * Store Bitbucket credential
+   *
+   * Save a Bitbucket Personal Access Token under a generated credential ID.
+   */
+  public create<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      baseUrl?: string
+      token?: string
+      credentialID?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "baseUrl" },
+            { in: "body", key: "token" },
+            { in: "body", key: "credentialID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalWorkspaceBitbucketCredentialCreateResponses,
+      ExperimentalWorkspaceBitbucketCredentialCreateErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/workspace/bitbucket/credential",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
+export class Bitbucket extends HeyApiClient {
+  /**
+   * Test Bitbucket connection
+   *
+   * Validate base URL + token by calling Bitbucket Server's application-properties endpoint.
+   */
+  public test<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      baseUrl?: string
+      token?: string
+      tlsSkipVerify?: boolean
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "baseUrl" },
+            { in: "body", key: "token" },
+            { in: "body", key: "tlsSkipVerify" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalWorkspaceBitbucketTestResponses,
+      ExperimentalWorkspaceBitbucketTestErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/workspace/bitbucket/test",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  private _credential?: Credential
+  get credential(): Credential {
+    return (this._credential ??= new Credential({ client: this.client }))
+  }
+}
+
+export class Extra extends HeyApiClient {
+  /**
+   * Update workspace extra
+   *
+   * Replace the workspace.extra JSON. For bitbucket workspaces this re-runs cloneAll for new repos.
+   */
+  public update<ThrowOnError extends boolean = false>(
+    parameters: {
+      id: string
+      directory?: string
+      workspace?: string
+      extra?: unknown
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "id" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "extra" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).patch<
+      ExperimentalWorkspaceExtraUpdateResponses,
+      ExperimentalWorkspaceExtraUpdateErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/workspace/{id}/extra",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
 export class Workspace extends HeyApiClient {
   /**
    * List workspaces
@@ -1075,6 +1225,16 @@ export class Workspace extends HeyApiClient {
   private _adapter?: Adapter
   get adapter(): Adapter {
     return (this._adapter ??= new Adapter({ client: this.client }))
+  }
+
+  private _bitbucket?: Bitbucket
+  get bitbucket(): Bitbucket {
+    return (this._bitbucket ??= new Bitbucket({ client: this.client }))
+  }
+
+  private _extra?: Extra
+  get extra(): Extra {
+    return (this._extra ??= new Extra({ client: this.client }))
   }
 }
 
