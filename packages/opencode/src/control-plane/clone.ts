@@ -87,29 +87,53 @@ async function cloneWithGit(
 
   await ensureDir(path.dirname(target))
 
+  const baseArgs = [
+    "git",
+    "-c",
+    `http.extraHeader=Authorization: Bearer ${credential.token}`,
+    "clone",
+    "--depth=1",
+  ]
+
+  const wantsBranch = repo.branch.length > 0
+  const withBranch = wantsBranch
+    ? [...baseArgs, "--single-branch", "--branch", repo.branch, cleanUrl, target]
+    : [...baseArgs, cleanUrl, target]
+
   try {
-    await Process.run(
-      [
-        "git",
-        "-c",
-        `http.extraHeader=Authorization: Bearer ${credential.token}`,
-        "clone",
-        "--depth=1",
-        "--single-branch",
-        "--branch",
-        repo.branch,
-        cleanUrl,
-        target,
-      ],
-      { env, abort },
-    )
+    await Process.run(withBranch, { env, abort })
   } catch (err) {
-    await rmrf(target).catch(() => undefined)
-    throw new CloneError(
-      `git clone failed for ${repo.project}/${repo.slug}@${repo.branch}: ${redactSecret((err as Error).message, credential.token)}`,
-      repo,
-      err,
-    )
+    const message = (err as Error).message ?? ""
+    const branchMissing =
+      wantsBranch &&
+      /Remote branch .* not found in upstream/i.test(message)
+    if (branchMissing) {
+      // The user-supplied (or default-"main") branch doesn't exist on this
+      // repo — common on Bitbucket Server installs that still default to
+      // `master`. Fall back to letting git pick the remote HEAD.
+      log.info("requested branch missing, retrying with repo default", {
+        repo: `${repo.project}/${repo.slug}`,
+        branch: repo.branch,
+      })
+      await rmrf(target).catch(() => undefined)
+      try {
+        await Process.run([...baseArgs, cleanUrl, target], { env, abort })
+      } catch (retryErr) {
+        await rmrf(target).catch(() => undefined)
+        throw new CloneError(
+          `git clone failed for ${repo.project}/${repo.slug}: ${redactSecret((retryErr as Error).message, credential.token)}`,
+          repo,
+          retryErr,
+        )
+      }
+    } else {
+      await rmrf(target).catch(() => undefined)
+      throw new CloneError(
+        `git clone failed for ${repo.project}/${repo.slug}@${repo.branch}: ${redactSecret(message, credential.token)}`,
+        repo,
+        err,
+      )
+    }
   }
 
   await Process.run(["git", "remote", "set-url", "origin", cleanUrl], {
