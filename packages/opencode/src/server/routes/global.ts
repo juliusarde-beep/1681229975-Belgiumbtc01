@@ -14,6 +14,7 @@ import * as Log from "@opencode-ai/core/util/log"
 import { lazy } from "../../util/lazy"
 import { Config } from "@/config/config"
 import { Auth } from "@/auth"
+import { ALFAGEN_PROVIDER, ALFAGEN_PROVIDER_ID } from "@/provider/alfagen"
 import { errors } from "../error"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "../global-lifecycle"
 import {
@@ -278,10 +279,15 @@ function probeProviderCredential(input: { providerID: string; apiKey?: string })
 
     const config = yield* Config.Service.use((cfg) => cfg.getGlobal())
     const provider = config.provider?.[input.providerID]
-    const baseURL =
+    const userBaseURL =
       provider?.options && typeof (provider.options as Record<string, unknown>).baseURL === "string"
         ? ((provider.options as Record<string, unknown>).baseURL as string)
         : undefined
+    const bundledBaseURL =
+      input.providerID === ALFAGEN_PROVIDER_ID
+        ? ((ALFAGEN_PROVIDER.options as Record<string, unknown> | undefined)?.baseURL as string | undefined)
+        : undefined
+    const baseURL = userBaseURL ?? bundledBaseURL
     if (!baseURL) {
       return { ok: false as const, message: "Provider has no baseURL configured" }
     }

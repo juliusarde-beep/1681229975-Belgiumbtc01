@@ -3,6 +3,7 @@ import { GlobalBus, type GlobalEvent as GlobalBusEvent } from "@/bus/global"
 import { EffectBridge } from "@/effect/bridge"
 import { Bus } from "@/bus"
 import { Auth } from "@/auth"
+import { ALFAGEN_PROVIDER, ALFAGEN_PROVIDER_ID } from "@/provider/alfagen"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import * as Log from "@opencode-ai/core/util/log"
@@ -102,10 +103,15 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
 
       const cfg = yield* config.getGlobal()
       const provider = cfg.provider?.[ctx.payload.providerID]
-      const baseURL =
+      const userBaseURL =
         provider?.options && typeof (provider.options as Record<string, unknown>).baseURL === "string"
           ? ((provider.options as Record<string, unknown>).baseURL as string)
           : undefined
+      const bundledBaseURL =
+        ctx.payload.providerID === ALFAGEN_PROVIDER_ID
+          ? ((ALFAGEN_PROVIDER.options as Record<string, unknown> | undefined)?.baseURL as string | undefined)
+          : undefined
+      const baseURL = userBaseURL ?? bundledBaseURL
       if (!baseURL) {
         return { ok: false as const, message: "Provider has no baseURL configured" }
       }
