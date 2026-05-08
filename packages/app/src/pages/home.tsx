@@ -241,18 +241,21 @@ export default function Home() {
                       const extra = workspace.extra as BitbucketExtra | null
                       const sel: Selection = { kind: "repo", workspace }
                       const repoCount = extra?.repos?.length ?? 0
+                      const status = () => statusFor(workspace.id)
+                      const busy = () => status() === "connecting"
                       return (
                         <li class="group flex items-center gap-2 rounded-md hover:bg-surface-raised-base-hover px-3 py-2">
                           <Checkbox
                             checked={isSelected(sel)}
                             onChange={() => toggleSelected(sel)}
                             aria-label={language.t("home.select")}
+                            disabled={busy()}
                           />
                           <button
                             type="button"
-                            class="flex-1 flex items-center justify-between text-left min-w-0"
+                            class="flex-1 flex items-center justify-between text-left min-w-0 disabled:opacity-60 disabled:cursor-not-allowed"
                             onClick={() => openWorkspaces([workspace])}
-                            disabled={!workspace.directory}
+                            disabled={!workspace.directory || busy()}
                           >
                             <div class="flex flex-col min-w-0">
                               <span class="text-14-medium text-text-strong truncate">
@@ -268,7 +271,7 @@ export default function Home() {
                                   ? language.t("settings.repositories.repoCount.one")
                                   : language.t("settings.repositories.repoCount.many", { count: repoCount })}
                               </Tag>
-                              <StatusPill status={statusFor(workspace.id)} />
+                              <StatusPill status={status()} />
                             </div>
                           </button>
                         </li>

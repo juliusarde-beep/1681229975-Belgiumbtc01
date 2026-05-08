@@ -498,22 +498,24 @@ export const layer = Layer.effect(
         OTEL_RESOURCE_ATTRIBUTES: process.env.OTEL_RESOURCE_ATTRIBUTES,
       }
 
-      yield* EffectBridge.fromPromise(() => adapter.create(config, env))
-      yield* Effect.all(
-        [
-          waitEvent({
-            timeout: TIMEOUT,
-            fn(event) {
-              if (event.workspace === info.id && event.payload.type === Event.Status.type) {
-                const { status } = event.payload.properties
-                return status === "error" || status === "connected"
-              }
-              return false
-            },
-          }),
-          startSync(info),
-        ],
-        { concurrency: 2, discard: true },
+      // Mark as connecting up front so the renderer can show a spinner
+      // and disable interaction with this workspace.
+      setStatus(info.id, "connecting")
+
+      // Run the heavy lifting (clone + sync) in a background fiber so the
+      // request returns immediately. Any clone failure flips the status to
+      // "error"; success eventually flips to "connected" via startSync.
+      const bridge = yield* EffectBridge.make()
+      bridge.fork(
+        EffectBridge.fromPromise(() => adapter.create(config, env)).pipe(
+          Effect.flatMap(() => startSync(info)),
+          Effect.catch((err) =>
+            Effect.sync(() => {
+              log.warn("workspace create failed", { workspaceID: info.id, error: err })
+              setStatus(info.id, "error")
+            }),
+          ),
+        ),
       )
 
       return info
