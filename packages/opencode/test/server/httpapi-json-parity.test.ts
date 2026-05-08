@@ -40,7 +40,7 @@ const seedSessions = Effect.gen(function* () {
     id: MessageID.ascending(),
     role: "user",
     sessionID: parent.id,
-    agent: "build",
+    agent: "ask",
     model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
     time: { created: Date.now() },
   })

@@ -228,8 +228,8 @@ function createFakeAgent() {
         return {
           data: [
             {
-              name: "build",
-              description: "build",
+              name: "ask",
+              description: "ask",
               mode: "agent",
             },
           ],
