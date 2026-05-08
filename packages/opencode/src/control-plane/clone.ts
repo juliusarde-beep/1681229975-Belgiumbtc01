@@ -74,10 +74,11 @@ async function cloneWithGit(
   abort?: AbortSignal,
 ): Promise<void> {
   const cleanUrl = repoUrl(connection, repo)
-  const authedUrl = cleanUrl.replace(
-    /^https?:\/\//,
-    (proto) => `${proto}x-token-auth:${encodeURIComponent(credential.token)}@`,
-  )
+  // Bitbucket Server (and most "Authorization: Bearer"-compatible self-hosted
+  // git servers) reject the `https://x-token-auth:<token>@host` URL convention
+  // that's specific to Bitbucket Cloud. Pass the bearer header directly via
+  // `http.extraHeader` instead — same scheme used for REST in authHeader() —
+  // which works on both Bitbucket Server PATs and Cloud app passwords.
   const env: NodeJS.ProcessEnv = {
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "/bin/echo",
@@ -90,12 +91,14 @@ async function cloneWithGit(
     await Process.run(
       [
         "git",
+        "-c",
+        `http.extraHeader=Authorization: Bearer ${credential.token}`,
         "clone",
         "--depth=1",
         "--single-branch",
         "--branch",
         repo.branch,
-        authedUrl,
+        cleanUrl,
         target,
       ],
       { env, abort },
@@ -103,7 +106,7 @@ async function cloneWithGit(
   } catch (err) {
     await rmrf(target).catch(() => undefined)
     throw new CloneError(
-      `git clone failed for ${repo.project}/${repo.slug}@${repo.branch}: ${(err as Error).message}`,
+      `git clone failed for ${repo.project}/${repo.slug}@${repo.branch}: ${redactSecret((err as Error).message, credential.token)}`,
       repo,
       err,
     )
@@ -113,6 +116,11 @@ async function cloneWithGit(
     cwd: target,
     nothrow: true,
   }).catch(() => undefined)
+}
+
+function redactSecret(message: string, secret: string): string {
+  if (!secret) return message
+  return message.split(secret).join("***")
 }
 
 async function cloneViaArchive(
