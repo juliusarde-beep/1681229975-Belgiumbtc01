@@ -505,16 +505,35 @@ export const layer = Layer.effect(
       // Run the heavy lifting (clone + sync) in a background fiber so the
       // request returns immediately. Any clone failure flips the status to
       // "error"; success eventually flips to "connected" via startSync.
+      // The promise is wrapped in try/catch so the fiber never dies with
+      // a defect (Effect.catch only handles typed failures, not defects
+      // from Effect.promise — silent fiber death was eating clone errors).
       const bridge = yield* EffectBridge.make()
       bridge.fork(
-        EffectBridge.fromPromise(() => adapter.create(config, env)).pipe(
-          Effect.flatMap(() => startSync(info)),
-          Effect.catch((err) =>
-            Effect.sync(() => {
-              log.warn("workspace create failed", { workspaceID: info.id, error: err })
-              setStatus(info.id, "error")
-            }),
-          ),
+        EffectBridge.fromPromise(async () => {
+          try {
+            await adapter.create(config, env)
+            return { ok: true as const }
+          } catch (error) {
+            return { ok: false as const, error }
+          }
+        }).pipe(
+          Effect.flatMap((result) => {
+            if (result.ok) {
+              log.info("workspace create finished", { workspaceID: info.id })
+              return startSync(info).pipe(
+                Effect.catchCause((cause: unknown) =>
+                  Effect.sync(() => {
+                    log.warn("workspace startSync failed", { workspaceID: info.id, cause })
+                    setStatus(info.id, "error")
+                  }),
+                ),
+              )
+            }
+            log.warn("workspace create failed", { workspaceID: info.id, error: result.error })
+            setStatus(info.id, "error")
+            return Effect.void
+          }),
         ),
       )
 
