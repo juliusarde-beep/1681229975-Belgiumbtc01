@@ -759,6 +759,11 @@ export const dict = {
   "settings.general.row.showTerminal.description": "Show the terminal button in the desktop title bar",
   "settings.general.row.showStatus.title": "Server status",
   "settings.general.row.showStatus.description": "Show the server status button in the desktop title bar",
+  "settings.general.row.tlsSkipVerify.title": "Skip TLS certificate verification",
+  "settings.general.row.tlsSkipVerify.description":
+    "Trust any certificate when connecting to providers and remote services. Use only on trusted corporate networks. Restart the app for the change to take effect.",
+  "settings.general.row.tlsSkipVerify.toast.title": "TLS verification setting saved",
+  "settings.general.row.tlsSkipVerify.toast.description": "Restart the app for the change to take effect.",
   "settings.general.row.reasoningSummaries.title": "Show reasoning summaries",
   "settings.general.row.reasoningSummaries.description": "Display model reasoning summaries in the timeline",
   "settings.general.row.shellToolPartsExpanded.title": "Expand shell tool parts",
