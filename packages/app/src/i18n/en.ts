@@ -230,6 +230,7 @@ export const dict = {
   "common.remove": "Remove",
   "common.default": "Default",
   "common.attachment": "attachment",
+  "common.clear": "Clear",
 
   "prompt.placeholder.shell": "Enter shell command... {{example}}",
   "prompt.placeholder.normal": 'Ask anything... "{{example}}"',
@@ -510,8 +511,16 @@ export const dict = {
   "notification.session.error.fallbackDescription": "An error occurred",
 
   "home.recentProjects": "Recent projects",
-  "home.empty.title": "No recent projects",
-  "home.empty.description": "Get started by opening a local project",
+  "home.empty.title": "Connect a repository or open a folder",
+  "home.empty.description": "Work with one or many remote repositories or local folders in a single session.",
+  "home.section.repositories": "Remote repositories",
+  "home.section.folders": "Recent folders",
+  "home.connectRepository": "Connect repository",
+  "home.repositories.empty": "No repositories connected yet.",
+  "home.folders.empty": "No folders opened yet.",
+  "home.openSelected": "Open selected",
+  "home.selected": "{{count}} selected",
+  "home.select": "Select",
 
   "session.tab.session": "Session",
   "session.tab.review": "Review",
