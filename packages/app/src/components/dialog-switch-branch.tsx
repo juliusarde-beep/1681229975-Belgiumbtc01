@@ -14,6 +14,7 @@ import {
   type RepoSpec,
   type WorkspaceInfo,
 } from "@/utils/bitbucket-api"
+import { trackWorkspaceClone } from "@/utils/workspace-clone-toast"
 
 export const DialogSwitchBranch: Component<{
   workspace: WorkspaceInfo
@@ -92,11 +93,21 @@ export const DialogSwitchBranch: Component<{
       return updated ?? props.workspace
     },
     onSuccess: (workspace) => {
-      showToast({
-        variant: "success",
-        icon: "circle-check",
-        title: language.t("dialog.switchBranch.toast.saved"),
-      })
+      const server = httpServer()
+      if (server) {
+        trackWorkspaceClone({
+          server,
+          workspaceID: workspace.id,
+          workspaceName: workspace.name || workspace.id,
+          language,
+        })
+      } else {
+        showToast({
+          variant: "success",
+          icon: "circle-check",
+          title: language.t("dialog.switchBranch.toast.saved"),
+        })
+      }
       props.invalidate?.()
       props.onSaved?.(workspace)
       dialog.close()

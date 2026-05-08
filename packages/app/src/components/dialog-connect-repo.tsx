@@ -6,6 +6,7 @@ import { TextField } from "@opencode-ai/ui/text-field"
 import { Switch } from "@opencode-ai/ui/switch"
 import { showToast } from "@opencode-ai/ui/toast"
 import { useMutation } from "@tanstack/solid-query"
+import { useQuery } from "@tanstack/solid-query"
 import { For, Show, createMemo, createSignal, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
@@ -17,6 +18,7 @@ import {
   type RepoSpec,
   type WorkspaceInfo,
 } from "@/utils/bitbucket-api"
+import { trackWorkspaceClone } from "@/utils/workspace-clone-toast"
 
 type FormRepo = { project: string; slug: string; branch: string; subdir: string }
 type ProjectSuggestion = { key: string; name: string }
@@ -56,6 +58,33 @@ export const DialogConnectRepo: Component<{
   const appendExtra = (props.appendTo?.extra as BitbucketExtra | null) ?? null
   const initialExtra = (props.workspace?.extra as BitbucketExtra | null) ?? appendExtra ?? null
 
+  // Existing bitbucket workspaces — used to offer "use existing credentials"
+  // without making the user re-enter the token + baseUrl every time.
+  const existingWorkspacesQuery = useQuery(() => ({
+    queryKey: ["bitbucket-workspaces", "for-quick-connect"],
+    enabled: !!httpServer() && !editing && !appending,
+    queryFn: async () => {
+      const server = httpServer()
+      if (!server) return [] as WorkspaceInfo[]
+      const all = await BitbucketApi.listWorkspaces(server)
+      return all.filter((w) => w.type === "bitbucket")
+    },
+    staleTime: 30_000,
+  }))
+  // Workspace.id of the chosen existing connection. When set, the dialog
+  // hides the credential entry fields and reuses the workspace's stored
+  // baseUrl + credentialID for a NEW workspace clone (not append).
+  const [reuseFromID, setReuseFromID] = createSignal<string | undefined>(undefined)
+  const reuseFrom = createMemo<WorkspaceInfo | undefined>(() => {
+    const id = reuseFromID()
+    if (!id) return undefined
+    return (existingWorkspacesQuery.data ?? []).find((w) => w.id === id)
+  })
+  const reuseExtra = createMemo<BitbucketExtra | null>(() => {
+    const ws = reuseFrom()
+    return (ws?.extra as BitbucketExtra | null) ?? null
+  })
+
   // In append-mode: start with a single empty repo row instead of pre-filling
   // with the existing workspace's repos (those are not edited here).
   const initialRepos = appending ? [defaultRepo()] : (initialExtra?.repos ?? [defaultRepo()]).map((r) => ({ ...r }))
@@ -76,10 +105,11 @@ export const DialogConnectRepo: Component<{
   const baseUrlValid = () => isValidUrl(store.baseUrl)
 
   // append-mode reuses the parent workspace's stored credential — no token
-  // input; editing-mode keeps the existing credential by default.
-  const tokenRequired = () => !editing && !appending
+  // input; editing-mode keeps the existing credential by default; reuse-mode
+  // pulls baseUrl + credentialID from another already-connected workspace.
+  const tokenRequired = () => !editing && !appending && !reuseFrom()
   const canSubmit = () => {
-    if (!appending && !baseUrlValid()) return false
+    if (!appending && !reuseFrom() && !baseUrlValid()) return false
     if (tokenRequired() && store.token.trim().length === 0) return false
     if (store.repos.length === 0) return false
     // Branch is optional now — server resolves the default if empty.
@@ -247,6 +277,21 @@ export const DialogConnectRepo: Component<{
         return updated ?? props.appendTo
       }
 
+      // Reuse-mode: spin up a NEW workspace using credentials/baseUrl already
+      // stored under another bitbucket workspace. No token entry needed.
+      const reuse = reuseExtra()
+      if (reuse) {
+        const extra: BitbucketExtra = {
+          kind: "bitbucket",
+          baseUrl: reuse.baseUrl,
+          repos: inputRepos,
+          credentialID: reuse.credentialID,
+          ephemeral: store.ephemeral,
+          tlsSkipVerify: reuse.tlsSkipVerify,
+        }
+        return BitbucketApi.createWorkspace(server, { type: "bitbucket", branch: null, extra })
+      }
+
       let credentialID = initialExtra?.credentialID
       if (store.token.trim().length > 0) {
         const stored = await BitbucketApi.storeCredential(
@@ -275,15 +320,25 @@ export const DialogConnectRepo: Component<{
       return BitbucketApi.createWorkspace(server, { type: "bitbucket", branch: null, extra })
     },
     onSuccess: (workspace) => {
-      showToast({
-        variant: "success",
-        icon: "circle-check",
-        title: appending
-          ? language.t("dialog.repository.toast.appended.title")
-          : editing
-            ? language.t("dialog.repository.toast.updated.title")
-            : language.t("dialog.repository.toast.connected.title"),
-      })
+      const server = httpServer()
+      if (server) {
+        trackWorkspaceClone({
+          server,
+          workspaceID: workspace.id,
+          workspaceName: workspace.name || workspace.id,
+          language,
+        })
+      } else {
+        showToast({
+          variant: "success",
+          icon: "circle-check",
+          title: appending
+            ? language.t("dialog.repository.toast.appended.title")
+            : editing
+              ? language.t("dialog.repository.toast.updated.title")
+              : language.t("dialog.repository.toast.connected.title"),
+        })
+      }
       props.invalidate?.()
       props.onConnected?.(workspace)
       dialog.close()
@@ -324,6 +379,50 @@ export const DialogConnectRepo: Component<{
       >
         <div class="flex-1 min-h-0 overflow-y-auto no-scrollbar px-6 pt-2 pb-6 flex flex-col gap-6">
           <div class="flex flex-col gap-4">
+            <Show when={!appending && !editing && (existingWorkspacesQuery.data?.length ?? 0) > 0}>
+              <div class="flex flex-col gap-2">
+                <label class="text-12-medium text-text-strong">
+                  {language.t("dialog.repository.useExisting")}
+                </label>
+                <div class="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="small"
+                    variant={reuseFromID() === undefined ? "primary" : "ghost"}
+                    onClick={() => setReuseFromID(undefined)}
+                  >
+                    {language.t("dialog.repository.useExisting.new")}
+                  </Button>
+                  <For each={existingWorkspacesQuery.data ?? []}>
+                    {(item) => {
+                      const ext = item.extra as BitbucketExtra | null
+                      const host = (() => {
+                        try {
+                          return new URL(ext?.baseUrl ?? "").host
+                        } catch {
+                          return ext?.baseUrl ?? "unknown"
+                        }
+                      })()
+                      return (
+                        <Button
+                          type="button"
+                          size="small"
+                          variant={reuseFromID() === item.id ? "primary" : "ghost"}
+                          onClick={() => setReuseFromID(item.id)}
+                          title={item.name}
+                        >
+                          {item.name || host}
+                        </Button>
+                      )
+                    }}
+                  </For>
+                </div>
+                <p class="text-12-regular text-text-weak">
+                  {language.t("dialog.repository.useExisting.description")}
+                </p>
+              </div>
+            </Show>
+
             <TextField
               autofocus
               type="text"
@@ -337,7 +436,7 @@ export const DialogConnectRepo: Component<{
               }}
             />
 
-            <Show when={!appending}>
+            <Show when={!appending && !reuseFrom()}>
               <TextField
                 type="url"
                 label={language.t("dialog.repository.baseUrl")}

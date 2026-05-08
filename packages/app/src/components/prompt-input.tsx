@@ -34,6 +34,9 @@ import { Persist, persisted } from "@/utils/persist"
 import { usePermission } from "@/context/permission"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
+import { useServer } from "@/context/server"
+import { BitbucketApi, type WorkspaceInfo } from "@/utils/bitbucket-api"
+import { DialogPickKind } from "@/components/dialog-pick-kind"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { createTextFragment, getCursorPosition, setCursorPosition, setRangeEdge } from "./prompt-input/editor-dom"
@@ -117,6 +120,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const permission = usePermission()
   const language = useLanguage()
   const platform = usePlatform()
+  const serverCtx = useServer()
   const { params, tabs, view } = useSessionLayout()
   let editorRef!: HTMLDivElement
   let fileInputRef: HTMLInputElement | undefined
@@ -442,6 +446,35 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const escBlur = () => platform.platform === "desktop" && platform.os === "macos"
 
   const pick = () => fileInputRef?.click()
+
+  const openConnectRepoDialog = async () => {
+    const httpServer = serverCtx.current?.http
+    let appendTo: WorkspaceInfo | undefined
+    if (httpServer) {
+      const sessionWorkspaceID = info()?.workspaceID
+      if (sessionWorkspaceID) {
+        try {
+          const all = await BitbucketApi.listWorkspaces(httpServer)
+          appendTo = all.find((w) => w.id === sessionWorkspaceID && w.type === "bitbucket")
+        } catch {
+          /* fallback to new-workspace mode */
+        }
+      }
+    }
+    const mod = await import("@/components/dialog-connect-repo")
+    dialog.show(() => <mod.DialogConnectRepo appendTo={appendTo} />)
+  }
+
+  const pickAttachment = () => {
+    dialog.show(() => (
+      <DialogPickKind
+        onPick={(kind) => {
+          if (kind === "folder") pick()
+          else void openConnectRepoDialog()
+        }}
+      />
+    ))
+  }
 
   const setMode = (mode: "normal" | "shell") => {
     setStore("mode", mode)
@@ -1430,7 +1463,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             >
               <TooltipKeybind
                 placement="top"
-                title={language.t("prompt.action.attachFile")}
+                title={language.t("prompt.action.attachOrConnect")}
                 keybind={command.keybind("file.attach")}
               >
                 <Button
@@ -1439,10 +1472,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   variant="ghost"
                   class="size-8 p-0"
                   style={buttons()}
-                  onClick={pick}
+                  onClick={pickAttachment}
                   disabled={store.mode !== "normal"}
                   tabIndex={store.mode === "normal" ? undefined : -1}
-                  aria-label={language.t("prompt.action.attachFile")}
+                  aria-label={language.t("prompt.action.attachOrConnect")}
                 >
                   <Icon name="plus" class="size-4.5" />
                 </Button>
