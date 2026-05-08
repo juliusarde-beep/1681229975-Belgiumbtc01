@@ -226,6 +226,7 @@ export const dict = {
   "common.saving": "Сохранение...",
   "common.default": "По умолчанию",
   "common.attachment": "вложение",
+  "common.clear": "Очистить",
 
   "prompt.placeholder.shell": "Введите команду оболочки... {{example}}",
   "prompt.placeholder.normal": 'Спросите что угодно... "{{example}}"',
@@ -490,8 +491,16 @@ export const dict = {
   "notification.session.error.fallbackDescription": "Произошла ошибка",
 
   "home.recentProjects": "Недавние проекты",
-  "home.empty.title": "Нет недавних проектов",
-  "home.empty.description": "Начните с открытия локального проекта",
+  "home.empty.title": "Подключите репозиторий или откройте папку",
+  "home.empty.description": "Работайте с одним или несколькими удалёнными репозиториями и локальными папками в одной сессии.",
+  "home.section.repositories": "Удалённые репозитории",
+  "home.section.folders": "Недавние папки",
+  "home.connectRepository": "Подключить репозиторий",
+  "home.repositories.empty": "Репозитории ещё не подключены.",
+  "home.folders.empty": "Папки ещё не открывались.",
+  "home.openSelected": "Открыть выбранное",
+  "home.selected": "Выбрано: {{count}}",
+  "home.select": "Выбрать",
 
   "session.tab.session": "Сессия",
   "session.tab.review": "Обзор",
