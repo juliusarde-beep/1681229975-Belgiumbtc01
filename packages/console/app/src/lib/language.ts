@@ -253,11 +253,11 @@ export function detectFromLanguages(languages: readonly string[]) {
     const locale = match(language)
     if (locale) return locale
   }
-  return "en" satisfies Locale
+  return "ru" satisfies Locale
 }
 
 export function detectFromAcceptLanguage(header: string | null) {
-  if (!header) return "en" satisfies Locale
+  if (!header) return "ru" satisfies Locale
 
   const items = header
     .split(",")
@@ -283,7 +283,7 @@ export function detectFromAcceptLanguage(header: string | null) {
     if (locale) return locale
   }
 
-  return "en" satisfies Locale
+  return "ru" satisfies Locale
 }
 
 export function localeFromCookieHeader(header: string | null) {

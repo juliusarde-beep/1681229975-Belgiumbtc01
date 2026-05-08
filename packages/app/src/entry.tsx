@@ -5,6 +5,7 @@ import { render } from "solid-js/web"
 import { AppBaseProviders, AppInterface } from "@/app"
 import { type Platform, PlatformProvider } from "@/context/platform"
 import { dict as en } from "@/i18n/en"
+import { dict as ru } from "@/i18n/ru"
 import { dict as zh } from "@/i18n/zh"
 import { handleNotificationClick } from "@/utils/notification-click"
 import { authFromToken } from "@/utils/server"
@@ -14,19 +15,24 @@ import { ServerConnection } from "./context/server"
 const DEFAULT_SERVER_URL_KEY = "opencode.settings.dat:defaultServerUrl"
 
 const getLocale = () => {
-  if (typeof navigator !== "object") return "en" as const
+  if (typeof navigator !== "object") return "ru" as const
   const languages = navigator.languages?.length ? navigator.languages : [navigator.language]
   for (const language of languages) {
     if (!language) continue
-    if (language.toLowerCase().startsWith("zh")) return "zh" as const
+    const lower = language.toLowerCase()
+    if (lower.startsWith("zh")) return "zh" as const
+    if (lower.startsWith("en")) return "en" as const
+    if (lower.startsWith("ru")) return "ru" as const
   }
-  return "en" as const
+  return "ru" as const
 }
 
 const getRootNotFoundError = () => {
   const key = "error.dev.rootNotFound" as const
   const locale = getLocale()
-  return locale === "zh" ? (zh[key] ?? en[key]) : en[key]
+  if (locale === "zh") return zh[key] ?? en[key]
+  if (locale === "en") return en[key]
+  return ru[key] ?? en[key]
 }
 
 const getStorage = (key: string) => {
