@@ -25,6 +25,12 @@ import * as Option from "effect/Option"
 import * as OtelTracer from "@effect/opentelemetry/Tracer"
 import { type DeepMutable } from "@opencode-ai/core/schema"
 
+function agentLookupKeys(name: string) {
+  const normalized = name.replace(/[\u200B\u200C\u200D\uFEFF]/g, "").trim().toLowerCase()
+  const short = normalized.split(" - ")[0]?.trim()
+  return new Set([normalized, short].filter((key): key is string => Boolean(key)))
+}
+
 export const Info = Schema.Struct({
   name: Schema.String,
   description: Schema.optional(Schema.String),
@@ -318,6 +324,14 @@ export const layer = Layer.effect(
         }
 
         const get = Effect.fnUntraced(function* (agent: string) {
+          const exact = agents[agent]
+          if (exact) return exact
+
+          const requested = agentLookupKeys(agent)
+          for (const [key, value] of Object.entries(agents)) {
+            const candidates = new Set([...agentLookupKeys(key), ...agentLookupKeys(value.name)])
+            if ([...requested].some((alias) => candidates.has(alias))) return value
+          }
           return agents[agent]
         })
 
