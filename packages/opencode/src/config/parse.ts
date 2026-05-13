@@ -32,6 +32,8 @@ export function jsonc(text: string, filepath: string): unknown {
   return data
 }
 
+export const effectSchema = schema
+
 export function schema<S extends EffectSchema.Decoder<unknown, never>>(
   schema: S,
   data: unknown,

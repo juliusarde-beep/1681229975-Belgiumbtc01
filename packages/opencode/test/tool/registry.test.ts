@@ -17,6 +17,8 @@ import { Skill } from "@/skill"
 import { Agent } from "@/agent/agent"
 import { Session } from "@/session/session"
 import { Provider } from "@/provider/provider"
+import { ProviderID, ModelID } from "@/provider/schema"
+import { Flag } from "@opencode-ai/core/flag/flag"
 import { Git } from "@/git"
 import { LSP } from "@/lsp/lsp"
 import { Instruction } from "@/session/instruction"
@@ -27,19 +29,22 @@ import { Ripgrep } from "@/file/ripgrep"
 import * as Truncate from "@/tool/truncate"
 import { InstanceState } from "@/effect/instance-state"
 import { Reference } from "@/reference/reference"
-import { ProviderID, ModelID } from "@/provider/schema"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { MessageID, SessionID } from "@/session/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 
 const node = CrossSpawnSpawner.defaultLayer
-const configLayer = TestConfig.layer({
-  directories: () => InstanceState.directory.pipe(Effect.map((dir) => [path.join(dir, ".opencode")])),
-})
+const originalExperimentalScout = Flag.OPENCODE_EXPERIMENTAL_SCOUT
 
-const registryLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
-  ToolRegistry.layer.pipe(
-    Layer.provide(configLayer),
+function buildRegistryLayer(configOverrides?: Partial<import("@/config/config").Config.Interface>, flags: Partial<RuntimeFlags.Info> = {}) {
+  return ToolRegistry.layer.pipe(
+    Layer.provide(
+      TestConfig.layer({
+        ...configOverrides,
+        directories: () => InstanceState.directory.pipe(Effect.map((dir) => [path.join(dir, ".opencode")])),
+      }),
+    ),
+    Layer.provide(RuntimeFlags.layer(flags)),
     Layer.provide(Plugin.defaultLayer),
     Layer.provide(Question.defaultLayer),
     Layer.provide(Todo.defaultLayer),
@@ -58,11 +63,24 @@ const registryLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
     Layer.provide(node),
     Layer.provide(Ripgrep.defaultLayer),
     Layer.provide(Truncate.defaultLayer),
-    Layer.provide(RuntimeFlags.layer(flags)),
   )
+}
 
-const it = testEffect(Layer.mergeAll(registryLayer(), node, Agent.defaultLayer))
-const scout = testEffect(Layer.mergeAll(registryLayer({ experimentalScout: true }), node, Agent.defaultLayer))
+const registryLayer = buildRegistryLayer()
+const registryLayerWithToolOverrides = buildRegistryLayer({
+  get: () =>
+    Effect.succeed({
+      tools: {
+        read: { description: "Read file" },
+        bash: { description: "" },
+        task: { description: "custom task description" },
+      },
+    }),
+})
+
+const it = testEffect(Layer.mergeAll(registryLayer, node))
+const itWithOverrides = testEffect(Layer.mergeAll(registryLayerWithToolOverrides, node))
+const scout = testEffect(Layer.mergeAll(buildRegistryLayer({}, { experimentalScout: true }), node))
 
 afterEach(async () => {
   await disposeAllInstances()
@@ -344,6 +362,63 @@ describe("tool.registry", () => {
       const registry = yield* ToolRegistry.Service
       const ids = yield* registry.ids()
       expect(ids).toContain("cowsay")
+    }),
+  )
+
+  itWithOverrides.instance("object tool override replaces description", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const tools = yield* registry.tools({
+        modelID: ModelID.make("test/model"),
+        providerID: ProviderID.make("test"),
+        agent: { name: "test", mode: "subagent", options: {}, permission: [{ permission: "*", pattern: "*", action: "allow" }] },
+      })
+      const readTool = tools.find((t) => t.id === "read")
+      expect(readTool).toBeDefined()
+      expect(readTool!.description).toBe("Read file")
+    }),
+  )
+
+  itWithOverrides.instance("empty string description override removes description", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const tools = yield* registry.tools({
+        modelID: ModelID.make("test/model"),
+        providerID: ProviderID.make("test"),
+        agent: { name: "test", mode: "subagent", options: {}, permission: [{ permission: "*", pattern: "*", action: "allow" }] },
+      })
+      const bashTool = tools.find((t) => t.id === "bash")
+      expect(bashTool).toBeDefined()
+      expect(bashTool!.description).toBe("")
+    }),
+  )
+
+  it.instance("tool not in config uses original description", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const tools = yield* registry.tools({
+        modelID: ModelID.make("test/model"),
+        providerID: ProviderID.make("test"),
+        agent: { name: "test", mode: "subagent", options: {}, permission: [{ permission: "*", pattern: "*", action: "allow" }] },
+      })
+      const invalidTool = tools.find((t) => t.id === "invalid")
+      expect(invalidTool).toBeDefined()
+      expect(invalidTool!.description.length).toBeGreaterThanOrEqual(10)
+    }),
+  )
+
+  itWithOverrides.instance("override suppresses describeTask/describeSkill append", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const tools = yield* registry.tools({
+        modelID: ModelID.make("test/model"),
+        providerID: ProviderID.make("test"),
+        agent: { name: "test", mode: "subagent", options: {}, permission: [{ permission: "*", pattern: "*", action: "allow" }] },
+      })
+      const taskTool = tools.find((t) => t.id === "task")
+      expect(taskTool).toBeDefined()
+      expect(taskTool!.description).toBe("custom task description")
+      expect(taskTool!.description).not.toContain("Available agent types")
     }),
   )
 })

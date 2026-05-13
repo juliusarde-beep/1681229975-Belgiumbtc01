@@ -302,6 +302,7 @@ export const layer: Layer.Layer<
     })
 
     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
+      const toolsConfig = (yield* config.get()).tools ?? {}
       const filtered = (yield* all()).filter((tool) => {
         if (tool.id === WebSearchTool.id) {
           return webSearchEnabled(input.providerID, { exa: flags.enableExa, parallel: flags.enableParallel })
@@ -316,34 +317,39 @@ export const layer: Layer.Layer<
       })
 
       return yield* Effect.forEach(
-        filtered,
-        Effect.fnUntraced(function* (tool: Tool.Def) {
-          using _ = log.time(tool.id)
-          const output = {
-            description: tool.description,
-            parameters: tool.parameters,
-            jsonSchema: tool.jsonSchema,
-          }
-          yield* plugin.trigger("tool.definition", { toolID: tool.id }, output)
-          const jsonSchema =
-            output.parameters === tool.parameters || output.jsonSchema !== tool.jsonSchema
-              ? output.jsonSchema
-              : undefined
-          return {
-            id: tool.id,
-            description: [
-              output.description,
-              tool.id === TaskTool.id ? yield* describeTask(input.agent) : undefined,
-              tool.id === SkillTool.id ? yield* describeSkill(input.agent) : undefined,
-            ]
-              .filter(Boolean)
-              .join("\n"),
-            parameters: output.parameters,
-            jsonSchema,
-            execute: tool.execute,
-            formatValidationError: tool.formatValidationError,
-          }
-        }),
+         filtered,
+         Effect.fnUntraced(function* (tool: Tool.Def) {
+           using _ = log.time(tool.id)
+           const toolConfig = toolsConfig[tool.id]
+           const hasDescriptionOverride = typeof toolConfig === "object" && toolConfig !== null && "description" in toolConfig
+           const overrideDescription = hasDescriptionOverride ? toolConfig.description : undefined
+           const output = {
+             description: overrideDescription ?? tool.description,
+             parameters: tool.parameters,
+             jsonSchema: tool.jsonSchema,
+           }
+           yield* plugin.trigger("tool.definition", { toolID: tool.id }, output)
+           const jsonSchema =
+             output.parameters === tool.parameters || output.jsonSchema !== tool.jsonSchema
+               ? output.jsonSchema
+               : undefined
+           return {
+             id: tool.id,
+             description: hasDescriptionOverride
+               ? output.description
+               : [
+                   output.description,
+                   tool.id === TaskTool.id ? yield* describeTask(input.agent) : undefined,
+                   tool.id === SkillTool.id ? yield* describeSkill(input.agent) : undefined,
+                 ]
+                   .filter(Boolean)
+                   .join("\n"),
+             parameters: output.parameters,
+             jsonSchema,
+             execute: tool.execute,
+             formatValidationError: tool.formatValidationError,
+           }
+         }),
         { concurrency: "unbounded" },
       )
     })
