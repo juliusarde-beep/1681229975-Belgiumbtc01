@@ -4,6 +4,7 @@ import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import fs from "fs/promises"
 import path from "path"
+import { Cause, Effect, Exit, Fiber } from "effect"
 import { Effect, Fiber, Layer } from "effect"
 import { Snapshot } from "../../src/snapshot"
 import { disposeAllInstances, provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
@@ -15,6 +16,7 @@ const it = testEffect(Layer.mergeAll(Snapshot.defaultLayer, AppFileSystem.defaul
 // with path.join (which produces \ on Windows) then normalizes back to /.
 // This helper does the same for expected values so assertions match cross-platform.
 const fwd = (...parts: string[]) => path.join(...parts).replaceAll("\\", "/")
+const emptyTreeHash = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 afterEach(async () => {
   await disposeAllInstances()
@@ -92,6 +94,16 @@ const withGitConfigGlobal = <A, E, R>(config: string, self: Effect.Effect<A, E, 
         else delete process.env.GIT_CONFIG_GLOBAL
       }),
   )
+
+const failureMessage = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const exit = yield* self.pipe(Effect.exit)
+    if (Exit.isFailure(exit)) {
+      const error = Cause.squash(exit.cause)
+      return error instanceof Error ? error.message : String(error)
+    }
+    throw new Error("expected effect to fail")
+  })
 
 it.instance(
   "tracks deleted files correctly",
@@ -261,6 +273,49 @@ it.instance(
       expect(patch.hash).toBe("invalid-hash-12345")
     }),
   ),
+  { git: true },
+)
+
+it.instance(
+  "restore with invalid hash fails",
+  Effect.gen(function* () {
+    yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    expect(yield* failureMessage(snapshot.restore("invalid-hash-12345"))).toContain("exited with code")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "track records empty tree baseline for first additions",
+  Effect.gen(function* () {
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(before).toBe(emptyTreeHash)
+    if (!before) throw new Error("expected empty tree snapshot")
+    const tmp = yield* TestInstance
+    yield* write(`${tmp.directory}/first.txt`, "first\n")
+    const patch = yield* snapshot.patch(before)
+    expect(patch.files).toContain(fwd(tmp.directory, "first.txt"))
+    yield* snapshot.revert([patch])
+    expect(yield* exists(`${tmp.directory}/first.txt`)).toBe(false)
+  }),
+  { git: true },
+)
+
+it.instance(
+  "track fails closed when nested git repo has no checkout",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    yield* write(`${tmp.path}/file.txt`, "v1\n")
+    expect(yield* snapshot.track()).toBeTruthy()
+    yield* write(`${tmp.path}/file.txt`, "v2\n")
+    yield* mkdirp(`${tmp.path}/nested-unborn`)
+    yield* exec(`${tmp.path}/nested-unborn`, ["git", "init"])
+    yield* write(`${tmp.path}/nested-unborn/file.txt`, "nested\n")
+    expect(yield* failureMessage(snapshot.track())).toContain("does not have a commit checked out")
+  }),
   { git: true },
 )
 
