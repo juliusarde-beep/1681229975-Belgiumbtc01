@@ -1551,20 +1551,18 @@ export const layer = Layer.effect(
           mergeProvider(providerID, partial)
         }
 
-        const gitlab = ProviderID.make("gitlab")
-        if (discoveryLoaders[gitlab] && providers[gitlab] && isProviderAllowed(gitlab)) {
-          yield* Effect.promise(async () => {
-            try {
-              const discovered = await discoveryLoaders[gitlab]()
-              for (const [modelID, model] of Object.entries(discovered)) {
-                if (!providers[gitlab].models[modelID]) {
-                  providers[gitlab].models[modelID] = model
-                }
-              }
-            } catch (e) {
-              log.warn("state discovery error", { id: "gitlab", error: e })
+        for (const [providerID, discoverFn] of Object.entries(discoveryLoaders)) {
+          try {
+            const discovered = yield* Effect.promise(() => discoverFn())
+            const provider = providers[ProviderID.make(providerID)]
+            if (!provider) continue
+            for (const [modelID, model] of Object.entries(discovered)) {
+              if (!provider.models[modelID]) provider.models[modelID] = model
             }
-          })
+            log.info(`Discovered ${Object.keys(discovered).length} models for ${providerID}`)
+          } catch (cause) {
+            log.warn(`Model discovery failed for ${providerID}`, { cause })
+          }
         }
 
         for (const [id, provider] of Object.entries(providers)) {
