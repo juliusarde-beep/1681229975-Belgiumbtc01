@@ -910,6 +910,42 @@ export type ServerConfig = {
   mdns?: boolean
   mdnsDomain?: string
   cors?: Array<string>
+  auth?: {
+    mode?: "disabled" | "basic" | "oidc"
+    basic?: {
+      username?: string
+      password?: string
+    }
+    oidc?: {
+      /**
+       * OIDC issuer URL
+       */
+      issuer: string
+      /**
+       * OIDC client ID
+       */
+      clientID: string
+      clientSecret?: string
+      redirectURI?: string
+      scopes?: Array<string>
+      /**
+       * Accepted JWT audience for API bearer tokens
+       */
+      audience?: string | Array<string>
+      allowedEmails?: Array<string>
+      allowedDomains?: Array<string>
+      allowedGroups?: Array<string>
+      usernameClaim?: string
+      groupsClaim?: string
+      requireEmailVerified?: boolean
+    }
+    session?: {
+      secret?: string
+      cookieName?: string
+      cookieSecure?: boolean
+      ttlSeconds?: number
+    }
+  }
 }
 
 export type ReferenceConfigEntry =

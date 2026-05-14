@@ -1,5 +1,5 @@
 import { ServerAuth } from "@/server/auth"
-import { Effect, Encoding, Layer, Redacted } from "effect"
+import { Effect, Layer, Redacted } from "effect"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiError, HttpApiMiddleware } from "effect/unstable/httpapi"
 import { hasPtyConnectTicketURL } from "@/server/shared/pty-ticket"
@@ -7,7 +7,8 @@ import { isPublicUIPath } from "@/server/shared/public-ui"
 
 const AUTH_TOKEN_QUERY = "auth_token"
 const UNAUTHORIZED = 401
-const WWW_AUTHENTICATE = 'Basic realm="Secure Area"'
+const BASIC_WWW_AUTHENTICATE = 'Basic realm="Secure Area"'
+const BEARER_WWW_AUTHENTICATE = "Bearer"
 
 // Avoid HttpApiSecurity alternatives here: Effect security middleware wraps the
 // full handler, so a downstream failure can make the next auth alternative run
@@ -26,6 +27,10 @@ function emptyCredential() {
   }
 }
 
+function wwwAuthenticate(config: ServerAuth.Info) {
+  return config.mode === "oidc" ? BEARER_WWW_AUTHENTICATE : BASIC_WWW_AUTHENTICATE
+}
+
 function validateCredential<A, E, R>(
   effect: Effect.Effect<A, E, R>,
   credential: ServerAuth.DecodedCredentials,
@@ -33,9 +38,10 @@ function validateCredential<A, E, R>(
 ) {
   return Effect.gen(function* () {
     if (!ServerAuth.required(config)) return yield* effect
+    if (config.mode !== "basic") return yield* effect
     if (!ServerAuth.authorized(credential, config)) {
       yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-        Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", WWW_AUTHENTICATE)),
+        Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", wwwAuthenticate(config))),
       )
       return yield* new HttpApiError.Unauthorized({})
     }
@@ -44,21 +50,7 @@ function validateCredential<A, E, R>(
 }
 
 function decodeCredential(input: string) {
-  return Encoding.decodeBase64String(input)
-    .asEffect()
-    .pipe(
-      Effect.match({
-        onFailure: emptyCredential,
-        onSuccess: (header) => {
-          const parts = header.split(":")
-          if (parts.length !== 2) return emptyCredential()
-          return {
-            username: parts[0],
-            password: Redacted.make(parts[1]),
-          }
-        },
-      }),
-    )
+  return Effect.succeed(ServerAuth.decodeBasic(input) ?? emptyCredential())
 }
 
 function credentialFromRequest(request: HttpServerRequest.HttpServerRequest) {
@@ -79,11 +71,35 @@ function validateRawCredential<A, E, R>(
   config: ServerAuth.Info,
 ) {
   if (!ServerAuth.required(config)) return effect
+  if (config.mode === "oidc") {
+    return Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const url = new URL(request.url, "http://localhost")
+      return yield* Effect.tryPromise(() =>
+        ServerAuth.verifyRequest(config, ServerAuth.requestFromEffect(request)),
+      ).pipe(
+        Effect.flatMap(() => effect),
+        Effect.catch(() => {
+          if (ServerAuth.wantsHtml(request)) {
+            const login = new URL("/auth/login", url.origin)
+            login.searchParams.set("return_to", url.pathname + url.search)
+            return Effect.succeed(HttpServerResponse.empty({ status: 302, headers: { location: login.toString() } }))
+          }
+          return Effect.succeed(
+            HttpServerResponse.empty({
+              status: UNAUTHORIZED,
+              headers: { "www-authenticate": wwwAuthenticate(config) },
+            }),
+          )
+        }),
+      )
+    })
+  }
   if (!ServerAuth.authorized(credential, config))
     return Effect.succeed(
       HttpServerResponse.empty({
         status: UNAUTHORIZED,
-        headers: { "www-authenticate": WWW_AUTHENTICATE },
+        headers: { "www-authenticate": wwwAuthenticate(config) },
       }),
     )
   return effect
@@ -112,6 +128,26 @@ export const authorizationLayer = Layer.effect(
   Effect.gen(function* () {
     const config = yield* ServerAuth.Config
     if (!ServerAuth.required(config)) return Authorization.of((effect) => effect)
+    if (config.mode === "oidc") {
+      return Authorization.of((effect) =>
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          return yield* Effect.tryPromise(() =>
+            ServerAuth.verifyRequest(config, ServerAuth.requestFromEffect(request)),
+          ).pipe(
+            Effect.flatMap(() => effect),
+            Effect.catch(() =>
+              Effect.gen(function* () {
+                yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+                  Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", wwwAuthenticate(config))),
+                )
+                return yield* new HttpApiError.Unauthorized({})
+              }),
+            ),
+          )
+        }),
+      )
+    }
     return Authorization.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest

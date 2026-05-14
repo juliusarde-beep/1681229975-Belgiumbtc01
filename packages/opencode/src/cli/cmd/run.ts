@@ -196,6 +196,10 @@ export const RunCommand = effectCmd({
         type: "string",
         describe: "basic auth password (defaults to OPENCODE_SERVER_PASSWORD)",
       })
+      .option("auth-token", {
+        type: "string",
+        describe: "bearer auth token (defaults to OPENCODE_AUTH_TOKEN)",
+      })
       .option("username", {
         alias: ["u"],
         type: "string",
@@ -292,7 +296,7 @@ export const RunCommand = effectCmd({
         }
       })()
       const attachHeaders = args.attach
-        ? ServerAuth.headers({ password: args.password, username: args.username })
+        ? ServerAuth.headers({ authToken: args["auth-token"], password: args.password, username: args.username })
         : undefined
       const attachSDK = (dir?: string) => {
         return createOpencodeClient({

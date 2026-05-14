@@ -39,6 +39,10 @@ export const AttachCommand = cmd({
         type: "string",
         describe: "basic auth password (defaults to OPENCODE_SERVER_PASSWORD)",
       })
+      .option("auth-token", {
+        type: "string",
+        describe: "bearer auth token (defaults to OPENCODE_AUTH_TOKEN)",
+      })
       .option("username", {
         alias: ["u"],
         type: "string",
@@ -65,7 +69,11 @@ export const AttachCommand = cmd({
           return args.dir
         }
       })()
-      const headers = ServerAuth.headers({ password: args.password, username: args.username })
+      const headers = ServerAuth.headers({
+        authToken: args.authToken,
+        password: args.password,
+        username: args.username,
+      })
       const config = await TuiConfig.get()
       const { tui } = await import("./app")
 

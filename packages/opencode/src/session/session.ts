@@ -624,7 +624,7 @@ export const layer: Layer.Layer<
       Effect.gen(function* () {
         yield* sync.run(MessageV2.Event.PartUpdated, {
           sessionID: part.sessionID,
-          part: structuredClone(part),
+          part: JSON.parse(JSON.stringify(part)) as T,
           time: Date.now(),
         })
         return part

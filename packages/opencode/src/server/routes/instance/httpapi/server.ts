@@ -53,6 +53,7 @@ import { Vcs } from "@/project/vcs"
 import { Worktree } from "@/worktree"
 import { Workspace } from "@/control-plane/workspace"
 import { CorsConfig, isAllowedCorsOrigin, type CorsOptions } from "@/server/cors"
+import type { ConfigServer } from "@/config/server"
 import { serveUIEffect } from "@/server/shared/ui"
 import { ServerAuth } from "@/server/auth"
 import { InstanceHttpApi, RootHttpApi } from "./api"
@@ -112,21 +113,6 @@ const cors = (corsOptions?: CorsOptions) =>
 // - eventApiRoutes/rawInstanceRoutes: raw instance routes; auth and workspace routing happen as router middleware.
 // - instanceApiRoutes: schema routes; auth is declared on each group and workspace context is provided below.
 // - uiRoute: raw catch-all fallback; auth is router middleware so public static assets can bypass it.
-const authOnlyRouterLayer = authorizationRouterMiddleware.layer.pipe(Layer.provide(ServerAuth.Config.defaultLayer))
-const httpApiAuthLayer = authorizationLayer.pipe(Layer.provide(ServerAuth.Config.defaultLayer))
-const rootApiRoutes = HttpApiBuilder.layer(RootHttpApi).pipe(
-  Layer.provide([controlHandlers, globalHandlers]),
-  Layer.provide(schemaErrorLayer),
-  Layer.provide(httpApiAuthLayer),
-)
-const instanceRouterLayer = authorizationRouterMiddleware
-  .combine(instanceRouterMiddleware)
-  .combine(workspaceRouterMiddleware)
-  .layer.pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal), Layer.provide(ServerAuth.Config.defaultLayer))
-const eventApiRoutes = HttpApiBuilder.layer(EventApi).pipe(
-  Layer.provide(eventHandlers),
-  Layer.provide(instanceRouterLayer),
-)
 const instanceApiRoutes = HttpApiBuilder.layer(InstanceHttpApi).pipe(
   Layer.provide([
     configHandlers,
@@ -147,16 +133,6 @@ const instanceApiRoutes = HttpApiBuilder.layer(InstanceHttpApi).pipe(
   ]),
 )
 
-const rawInstanceRoutes = Layer.mergeAll(ptyConnectRoute).pipe(Layer.provide(instanceRouterLayer))
-const instanceRoutes = Layer.mergeAll(rawInstanceRoutes, instanceApiRoutes).pipe(
-  Layer.provide([
-    httpApiAuthLayer,
-    workspaceRoutingLayer.pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
-    instanceContextLayer,
-    schemaErrorLayer,
-  ]),
-)
-
 // `OpenApi.fromApi` is non-trivial; defer until /doc is actually hit so
 // processes that never serve it (CLI, scripts) don't pay at module load.
 // `HttpServerResponse.jsonUnsafe` runs JSON.stringify eagerly, so caching
@@ -164,9 +140,7 @@ const instanceRoutes = Layer.mergeAll(rawInstanceRoutes, instanceApiRoutes).pipe
 // the same Uint8Array instead of re-stringifying the spec.
 const docResponse = lazy(() => HttpServerResponse.jsonUnsafe(OpenApi.fromApi(PublicApi)))
 
-const docRoute = HttpRouter.use((router) => router.add("GET", "/doc", () => Effect.succeed(docResponse()))).pipe(
-  Layer.provide(authOnlyRouterLayer),
-)
+const docRoute = HttpRouter.use((router) => router.add("GET", "/doc", () => Effect.succeed(docResponse())))
 
 const uiRoute = HttpRouter.use((router) =>
   Effect.gen(function* () {
@@ -174,10 +148,45 @@ const uiRoute = HttpRouter.use((router) =>
     const client = yield* HttpClient.HttpClient
     yield* router.add("*", "/*", (request) => serveUIEffect(request, { fs, client }))
   }),
-).pipe(Layer.provide(authOnlyRouterLayer))
+)
 
-export function createRoutes(corsOptions?: CorsOptions) {
-  return Layer.mergeAll(rootApiRoutes, eventApiRoutes, instanceRoutes, docRoute, uiRoute).pipe(
+type ServerOptions = CorsOptions & { auth?: ConfigServer.Server["auth"] }
+
+export function createRoutes(corsOptions?: ServerOptions) {
+  const authLayer = corsOptions?.auth
+    ? ServerAuth.Config.layer(ServerAuth.fromConfig(corsOptions.auth))
+    : ServerAuth.Config.defaultLayer
+  const rootApiRoutes = HttpApiBuilder.layer(RootHttpApi).pipe(
+    Layer.provide([controlHandlers, globalHandlers]),
+    Layer.provide(schemaErrorLayer),
+    Layer.provide(authorizationLayer.pipe(Layer.provide(authLayer))),
+  )
+  const instanceRouterLayer = authorizationRouterMiddleware
+    .combine(instanceRouterMiddleware)
+    .combine(workspaceRouterMiddleware)
+    .layer.pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal), Layer.provide(authLayer))
+  const eventApiRoutes = HttpApiBuilder.layer(EventApi).pipe(
+    Layer.provide(eventHandlers),
+    Layer.provide(instanceRouterLayer),
+  )
+  const rawInstanceRoutes = Layer.mergeAll(ptyConnectRoute).pipe(Layer.provide(instanceRouterLayer))
+  const instanceRoutes = Layer.mergeAll(rawInstanceRoutes, instanceApiRoutes).pipe(
+    Layer.provide([
+      authorizationLayer.pipe(Layer.provide(authLayer)),
+      workspaceRoutingLayer.pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
+      instanceContextLayer,
+      schemaErrorLayer,
+    ]),
+  )
+  const authOnlyRouterLayer = authorizationRouterMiddleware.layer.pipe(Layer.provide(authLayer))
+  return Layer.mergeAll(
+    rootApiRoutes,
+    eventApiRoutes,
+    instanceRoutes,
+    docRoute.pipe(Layer.provide(authOnlyRouterLayer)),
+    uiRoute.pipe(Layer.provide(authOnlyRouterLayer)),
+    ServerAuth.routes,
+  ).pipe(
     Layer.provide([
       errorLayer,
       compressionLayer,
@@ -229,6 +238,7 @@ export function createRoutes(corsOptions?: CorsOptions) {
       HttpServer.layerServices,
     ]),
     Layer.provideMerge(Layer.succeed(CorsConfig)(corsOptions)),
+    Layer.provideMerge(authLayer),
     Layer.provideMerge(InstanceLayer.layer),
     Layer.provideMerge(Observability.layer),
   )
@@ -243,7 +253,7 @@ const defaultWebHandler = lazy(() =>
   }),
 )
 
-export function webHandler(corsOptions?: CorsOptions) {
+export function webHandler(corsOptions?: ServerOptions) {
   if (!corsOptions?.cors?.length) return defaultWebHandler()
   return HttpRouter.toWebHandler(createRoutes(corsOptions), {
     // Server-level CORS options are dynamic; don't reuse the default route layer memoized without them.
