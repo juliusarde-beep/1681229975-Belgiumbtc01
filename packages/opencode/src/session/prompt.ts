@@ -63,6 +63,7 @@ import * as DateTime from "effect/DateTime"
 import { eq } from "@/storage/db"
 import * as Database from "@/storage/db"
 import { SessionTable } from "./session.sql"
+import { errorMessage } from "@/util/error"
 
 // @ts-ignore
 globalThis.AI_SDK_LOG_WARNINGS = false
@@ -352,11 +353,15 @@ export const layer = Layer.effect(
       const msgs = onlySubtasks
         ? [{ role: "user" as const, content: subtasks.map((p) => p.prompt).join("\n") }]
         : yield* MessageV2.toModelMessagesEffect(context, mdl)
+      // Title generation is an auxiliary request without a matching messages.transform
+      // hook, so prebuild the system prompt without firing chat system hooks.
+      const system = LLM.buildSystem({ agent: ag, model: mdl, parts: [], user: firstInfo })
       const text = yield* llm
         .stream({
           agent: ag,
           user: firstInfo,
-          system: [],
+          system,
+          systemPrebuilt: true,
           small: true,
           tools: {},
           model: mdl,
@@ -1684,7 +1689,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               session,
               modelID: lastUser.model.modelID,
               providerID: lastUser.model.providerID,
-              history: msgs,
+              history: structuredClone(msgs),
             }).pipe(Effect.ignore, Effect.forkIn(scope))
 
           const model = yield* getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID)
@@ -1755,13 +1760,39 @@ NOTE: At any point in time through this workflow you should feel free to ask the
             yield* sessions.updateMessage(msg)
           })
 
+          const finalizeFailedAssistant = (error: unknown) =>
+            Effect.gen(function* () {
+              msg.error = MessageV2.fromError(error, { providerID: model.providerID })
+              msg.time.completed = Date.now()
+              yield* sessions.updateMessage(msg)
+              if (flags.experimentalEventSystem) {
+                yield* events.publish(SessionEvent.Step.Failed, {
+                  sessionID,
+                  error: {
+                    type: "unknown",
+                    message: errorMessage(error),
+                  },
+                  timestamp: DateTime.makeUnsafe(Date.now()),
+                })
+              }
+              yield* bus.publish(Session.Event.Error, { sessionID, error: msg.error })
+              yield* status.set(sessionID, { type: "idle" })
+            })
+
           const handle = yield* processor
             .create({
               assistantMessage: msg,
               sessionID,
               model,
             })
-            .pipe(Effect.onInterrupt(() => finalizeInterruptedAssistant))
+            .pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) => finalizeFailedAssistant(Cause.squash(cause)).pipe(Effect.as(undefined)),
+              ),
+              Effect.onInterrupt(() => finalizeInterruptedAssistant),
+            )
+          if (!handle) break
 
           const outcome: "break" | "continue" = yield* Effect.gen(function* () {
             const lastUserMsg = msgs.findLast((m) => m.info.role === "user")
@@ -1887,6 +1918,9 @@ NOTE: At any point in time through this workflow you should feel free to ask the
             }
             return "continue" as const
           }).pipe(
+            Effect.catchCauseIf((cause) => !Cause.hasInterruptsOnly(cause), (cause) =>
+              finalizeFailedAssistant(Cause.squash(cause)).pipe(Effect.as("break" as const)),
+            ),
             Effect.ensuring(instruction.clear(handle.message.id)),
             Effect.onInterrupt(() => finalizeInterruptedAssistant),
           )

@@ -41,8 +41,9 @@ export type StreamInput = {
   permission?: Permission.Ruleset
   system: string[]
   /**
-   * Caller has already run buildSystem(), experimental.chat.system.transform,
-   * and rejoinSystemForCaching() before passing system.
+   * Use the provided system as-is. Callers set this when they have already
+   * applied the chat system-transform pipeline for this request, or when the
+   * request intentionally does not participate in chat transform hooks.
    */
   systemPrebuilt?: boolean
   messages: ModelMessage[]

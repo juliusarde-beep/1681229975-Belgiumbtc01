@@ -169,6 +169,30 @@ function hookOrderPlugin(order: string[]) {
   )
 }
 
+function failingSystemTransformPlugin() {
+  return Layer.mock(Plugin.Service)({
+    trigger: <Name extends string, Input, Output>(name: Name, _input: Input, output: Output) =>
+      Effect.sync(() => {
+        if (name === "experimental.chat.system.transform") throw new Error("system transform failed")
+        return output
+      }),
+    list: () => Effect.succeed([]),
+    init: () => Effect.void,
+  })
+}
+
+function failingMessagesTransformPlugin() {
+  return Layer.mock(Plugin.Service)({
+    trigger: <Name extends string, Input, Output>(name: Name, _input: Input, output: Output) =>
+      Effect.sync(() => {
+        if (name === "experimental.chat.messages.transform") throw new Error("messages transform failed")
+        return output
+      }),
+    list: () => Effect.succeed([]),
+    init: () => Effect.void,
+  })
+}
+
 const hookOrder: string[] = []
 
 const lsp = Layer.succeed(
@@ -201,8 +225,16 @@ const blockingProcessor = Layer.succeed(
     create: () => Effect.sync(() => processorCreateStarted.shift()?.()).pipe(Effect.andThen(Effect.never)),
   }),
 )
+const failingProcessor = Layer.succeed(
+  SessionProcessor.Service,
+  SessionProcessor.Service.of({
+    create: () => Effect.sync(() => {
+      throw new Error("processor create failed")
+    }),
+  }),
+)
 
-function makeHttp(input?: { processor?: "blocking"; plugin?: Layer.Layer<Plugin.Service> }) {
+function makeHttp(input?: { processor?: "blocking" | "failing"; plugin?: Layer.Layer<Plugin.Service> }) {
   const deps = Layer.mergeAll(
     Session.defaultLayer,
     Snapshot.defaultLayer,
@@ -241,6 +273,8 @@ function makeHttp(input?: { processor?: "blocking"; plugin?: Layer.Layer<Plugin.
   const proc =
     input?.processor === "blocking"
       ? blockingProcessor
+      : input?.processor === "failing"
+        ? failingProcessor
       : SessionProcessor.layer.pipe(
           Layer.provide(summary),
           Layer.provide(Image.defaultLayer),
@@ -277,6 +311,9 @@ const race = testEffect(makeHttp({ processor: "blocking" }))
 const unix = process.platform !== "win32" ? it.instance : it.instance.skip
 const transformIt = testEffect(makeHttp({ plugin: messagesTransformPlugin("plugin-injected-context") }))
 const hookOrderIt = testEffect(makeHttp({ plugin: hookOrderPlugin(hookOrder) }))
+const failingSystemIt = testEffect(makeHttp({ plugin: failingSystemTransformPlugin() }))
+const failingMessagesIt = testEffect(makeHttp({ plugin: failingMessagesTransformPlugin() }))
+const failingProcessorIt = testEffect(makeHttp({ processor: "failing" }))
 
 // Config that registers a custom "test" provider with a "test-model" model
 // so provider model lookup succeeds inside the loop.
@@ -554,7 +591,6 @@ hookOrderIt.instance(
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
       const chat = yield* sessions.create({
-        title: "Hook order",
         permission: [{ permission: "*", pattern: "*", action: "allow" }],
       })
       yield* prompt.prompt({
@@ -568,6 +604,99 @@ hookOrderIt.instance(
       yield* prompt.loop({ sessionID: chat.id })
 
       expect(hookOrder).toEqual(["system", "messages"])
+    }),
+  { git: true },
+)
+
+failingSystemIt.instance(
+  "records assistant error when system transform fails before stream",
+  () =>
+    Effect.gen(function* () {
+      yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const status = yield* SessionStatus.Service
+      const chat = yield* sessions.create({
+        title: "System transform failure",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+
+      const result = yield* prompt.loop({ sessionID: chat.id })
+
+      expect(result.info.role).toBe("assistant")
+      if (result.info.role === "assistant") {
+        expect(JSON.stringify(result.info.error)).toContain("system transform failed")
+        expect(result.info.time.completed).toBeNumber()
+      }
+      expect((yield* status.get(chat.id)).type).toBe("idle")
+    }),
+  { git: true },
+)
+
+failingMessagesIt.instance(
+  "records assistant error when messages transform fails before stream",
+  () =>
+    Effect.gen(function* () {
+      yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const status = yield* SessionStatus.Service
+      const chat = yield* sessions.create({
+        title: "Messages transform failure",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+
+      const result = yield* prompt.loop({ sessionID: chat.id })
+
+      expect(result.info.role).toBe("assistant")
+      if (result.info.role === "assistant") {
+        expect(JSON.stringify(result.info.error)).toContain("messages transform failed")
+        expect(result.info.time.completed).toBeNumber()
+      }
+      expect((yield* status.get(chat.id)).type).toBe("idle")
+    }),
+  { git: true },
+)
+
+failingProcessorIt.instance(
+  "records assistant error when processor creation fails before stream",
+  () =>
+    Effect.gen(function* () {
+      yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const status = yield* SessionStatus.Service
+      const chat = yield* sessions.create({
+        title: "Processor create failure",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+
+      const result = yield* prompt.loop({ sessionID: chat.id })
+
+      expect(result.info.role).toBe("assistant")
+      if (result.info.role === "assistant") {
+        expect(JSON.stringify(result.info.error)).toContain("processor create failed")
+        expect(result.info.time.completed).toBeNumber()
+      }
+      expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
 )
@@ -612,10 +741,11 @@ it.instance(
   { git: true },
 )
 
-it.instance(
-  "builds system prompt for direct title generation streams",
+hookOrderIt.instance(
+  "builds system prompt for direct title generation streams without extra chat hooks",
   () =>
     Effect.gen(function* () {
+      hookOrder.length = 0
       const { llm } = yield* useServerConfig(providerCfg)
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
@@ -638,6 +768,36 @@ it.instance(
         "title request was not sent",
       )
       expect(JSON.stringify(titleRequest)).toContain("TITLE USER SYSTEM")
+      expect(hookOrder).toEqual(["system", "messages"])
+    }),
+  { git: true },
+)
+
+transformIt.instance(
+  "does not leak prompt message-transform mutations into title generation streams",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* llm.text("world")
+
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const titleRequest = yield* pollWithTimeout(
+        llm.inputs.pipe(Effect.map((inputs) => inputs.find((input) => JSON.stringify(input).includes("Generate a title")))),
+        "title request was not sent",
+      )
+      expect(JSON.stringify(titleRequest)).not.toContain("plugin-injected-context")
     }),
   { git: true },
 )
