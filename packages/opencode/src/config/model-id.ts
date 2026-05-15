@@ -1,3 +1,5 @@
-import z from "zod"
+import { Schema } from "effect"
 
-export const ConfigModelID = z.string().meta({ $ref: "https://models.dev/model-schema.json#/$defs/Model" })
+export const ConfigModelID = Schema.String
+
+export type ConfigModelID = Schema.Schema.Type<typeof ConfigModelID>
