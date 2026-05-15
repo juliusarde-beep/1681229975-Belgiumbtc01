@@ -399,6 +399,25 @@ function autocontinue(enabled: boolean) {
   })
 }
 
+function chatHookOrder(order: string[], inputs: Array<{ name: string; input: unknown }>) {
+  return Layer.mock(Plugin.Service)({
+    trigger: <Name extends string, Input, Output>(name: Name, input: Input, output: Output) =>
+      Effect.sync(() => {
+        if (name === "experimental.chat.system.transform") {
+          order.push("system")
+          inputs.push({ name, input })
+        }
+        if (name === "experimental.chat.messages.transform") {
+          order.push("messages")
+          inputs.push({ name, input })
+        }
+        return output
+      }),
+    list: () => Effect.succeed([]),
+    init: () => Effect.void,
+  })
+}
+
 describe("session.compaction.isOverflow", () => {
   it.live(
     "returns true when token count exceeds usable context",
@@ -871,6 +890,34 @@ describe("session.compaction.process", () => {
       expect(result).toBe("continue")
       expect(seen).toBe(true)
     }),
+  )
+
+  itCompaction.instance(
+    "fires system transform before messages transform during compaction",
+    () => {
+      const order: string[] = []
+      const inputs: Array<{ name: string; input: unknown }> = []
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        const msg = yield* createUserMessage(session.id, "hello")
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+
+        const result = yield* SessionCompaction.use.process({
+          parentID: msg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: false,
+        })
+
+        expect(result).toBe("continue")
+        expect(order).toEqual(["system", "messages"])
+        expect(inputs.find((item) => item.name === "experimental.chat.messages.transform")?.input).toMatchObject({
+          sessionID: session.id,
+          model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") },
+        })
+      }).pipe(withCompaction({ plugin: chatHookOrder(order, inputs) }))
+    },
   )
 
   itCompaction.instance(

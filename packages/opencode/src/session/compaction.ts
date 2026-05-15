@@ -4,6 +4,7 @@ import * as Session from "./session"
 import { SessionID, MessageID, PartID } from "./schema"
 import { Provider } from "@/provider/provider"
 import { MessageV2 } from "./message-v2"
+import { LLM } from "./llm"
 import { Token } from "@/util/token"
 import * as Log from "@opencode-ai/core/util/log"
 import { SessionProcessor } from "./processor"
@@ -399,7 +400,19 @@ export const layer = Layer.effect(
       )
       const nextPrompt = compacting.prompt ?? buildPrompt({ previousSummary, context: compacting.context })
       const msgs = structuredClone(selected.head)
-      yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
+      const system = LLM.buildSystem({ agent, model, parts: [], user: userMessage })
+      const systemHeader = system[0]
+      yield* plugin.trigger(
+        "experimental.chat.system.transform",
+        { sessionID: input.sessionID, model },
+        { system },
+      )
+      LLM.rejoinSystemForCaching(system, systemHeader)
+      yield* plugin.trigger(
+        "experimental.chat.messages.transform",
+        { sessionID: input.sessionID, model: { providerID: model.providerID, modelID: model.id } },
+        { messages: msgs },
+      )
       const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, {
         stripMedia: true,
         toolOutputMaxChars: TOOL_OUTPUT_MAX_CHARS,
@@ -442,7 +455,8 @@ export const layer = Layer.effect(
         agent,
         sessionID: input.sessionID,
         tools: {},
-        system: [],
+        system,
+        systemPrebuilt: true,
         messages: [
           ...modelMessages,
           {

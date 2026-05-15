@@ -40,6 +40,11 @@ export type StreamInput = {
   agent: Agent.Info
   permission?: Permission.Ruleset
   system: string[]
+  /**
+   * Caller has already run buildSystem(), experimental.chat.system.transform,
+   * and rejoinSystemForCaching() before passing system.
+   */
+  systemPrebuilt?: boolean
   messages: ModelMessage[]
   small?: boolean
   tools: Record<string, Tool>
@@ -127,9 +132,23 @@ const live: Layer.Layer<
       // TODO: move this to a proper hook
       const isOpenaiOauth = item.id === "openai" && info?.type === "oauth"
 
-      // input.system is already the final system prompt — assembled and transformed
-      // via buildSystem() and transformSystem() in the caller (prompt.ts)
-      const system = input.system
+      const system = input.systemPrebuilt
+        ? input.system
+        : buildSystem({
+            agent: input.agent,
+            model: input.model,
+            parts: input.system,
+            user: input.user,
+          })
+      if (!input.systemPrebuilt) {
+        const header = system[0]
+        yield* plugin.trigger(
+          "experimental.chat.system.transform",
+          { sessionID: input.sessionID, model: input.model },
+          { system },
+        )
+        rejoinSystemForCaching(system, header)
+      }
 
       const variant =
         !input.small && input.model.variants && input.user.model.variant

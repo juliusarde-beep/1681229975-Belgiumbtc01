@@ -153,6 +153,24 @@ function messagesTransformPlugin(marker: string) {
   )
 }
 
+function hookOrderPlugin(order: string[]) {
+  return Layer.succeed(
+    Plugin.Service,
+    Plugin.Service.of({
+      init: () => Effect.void,
+      list: () => Effect.succeed([]),
+      trigger: (name, _input, output) =>
+        Effect.sync(() => {
+          if (name === "experimental.chat.system.transform") order.push("system")
+          if (name === "experimental.chat.messages.transform") order.push("messages")
+          return output
+        }),
+    }),
+  )
+}
+
+const hookOrder: string[] = []
+
 const lsp = Layer.succeed(
   LSP.Service,
   LSP.Service.of({
@@ -258,6 +276,7 @@ const it = testEffect(makeHttp())
 const race = testEffect(makeHttp({ processor: "blocking" }))
 const unix = process.platform !== "win32" ? it.instance : it.instance.skip
 const transformIt = testEffect(makeHttp({ plugin: messagesTransformPlugin("plugin-injected-context") }))
+const hookOrderIt = testEffect(makeHttp({ plugin: hookOrderPlugin(hookOrder) }))
 
 // Config that registers a custom "test" provider with a "test-model" model
 // so provider model lookup succeeds inside the loop.
@@ -522,6 +541,103 @@ transformIt.instance(
 
       const inputs = yield* llm.inputs
       expect(JSON.stringify(inputs.at(-1)?.messages)).toContain("plugin-injected-context")
+    }),
+  { git: true },
+)
+
+hookOrderIt.instance(
+  "fires system transform before messages transform in prompt loop",
+  () =>
+    Effect.gen(function* () {
+      hookOrder.length = 0
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Hook order",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* llm.text("world")
+
+      yield* prompt.loop({ sessionID: chat.id })
+
+      expect(hookOrder).toEqual(["system", "messages"])
+    }),
+  { git: true },
+)
+
+it.instance(
+  "keeps structured output instructions before user system override",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Structured output system order",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        system: "USER SYSTEM OVERRIDE",
+        format: {
+          type: "json_schema",
+          schema: {
+            type: "object",
+            properties: { answer: { type: "string" } },
+            required: ["answer"],
+          },
+          retryCount: 0,
+        },
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* llm.tool("StructuredOutput", { answer: "ok" })
+
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const request = (yield* llm.inputs).find((input) => JSON.stringify(input).includes("StructuredOutput tool"))
+      expect(request).toBeDefined()
+      const serialized = JSON.stringify(request ?? {})
+      expect(serialized.indexOf("StructuredOutput tool")).toBeGreaterThanOrEqual(0)
+      expect(serialized.indexOf("USER SYSTEM OVERRIDE")).toBeGreaterThan(serialized.indexOf("StructuredOutput tool"))
+    }),
+  { git: true },
+)
+
+it.instance(
+  "builds system prompt for direct title generation streams",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        system: "TITLE USER SYSTEM",
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* llm.text("world")
+
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const titleRequest = yield* pollWithTimeout(
+        llm.inputs.pipe(Effect.map((inputs) => inputs.find((input) => JSON.stringify(input).includes("Generate a title")))),
+        "title request was not sent",
+      )
+      expect(JSON.stringify(titleRequest)).toContain("TITLE USER SYSTEM")
     }),
   { git: true },
 )

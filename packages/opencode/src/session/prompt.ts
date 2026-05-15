@@ -1813,14 +1813,18 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               sys.environment(model),
               instruction.system().pipe(Effect.orDie),
             ])
+            const format = lastUser.format ?? { type: "text" as const }
             const system = LLM.buildSystem({
               agent,
               model,
-              parts: [...env, ...instructions, ...(skills ? [skills] : [])],
+              parts: [
+                ...env,
+                ...instructions,
+                ...(skills ? [skills] : []),
+                ...(format.type === "json_schema" ? [STRUCTURED_OUTPUT_SYSTEM_PROMPT] : []),
+              ],
               user: lastUser,
             })
-            const format = lastUser.format ?? { type: "text" as const }
-            if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
 
             // system.transform fires first so plugins can inspect final system state
             const systemHeader = system[0]
@@ -1845,6 +1849,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               sessionID,
               parentSessionID: session.parentID,
               system,
+              systemPrebuilt: true,
               messages: [...modelMsgs, ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS }] : [])],
               tools,
               model,
