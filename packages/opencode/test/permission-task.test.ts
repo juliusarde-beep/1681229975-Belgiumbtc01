@@ -2,6 +2,7 @@ import { describe, test, expect } from "bun:test"
 import { Effect } from "effect"
 import { Permission } from "../src/permission"
 import { Config } from "@/config/config"
+import { ConfigPermission } from "@/config/permission"
 import { testEffect } from "./lib/effect"
 
 const it = testEffect(Config.defaultLayer)
@@ -148,7 +149,7 @@ describe("permission.task with real config files", () => {
     () =>
       Effect.gen(function* () {
         const config = yield* load
-        const ruleset = Permission.fromConfig(config.permission ?? {})
+        const ruleset = Permission.merge(...ConfigPermission.toLayers(config.permission).map((p) => Permission.fromConfig(p)))
         // general and orchestrator-fast should be allowed, code-reviewer denied
         expect(Permission.evaluate("task", "general", ruleset).action).toBe("allow")
         expect(Permission.evaluate("task", "orchestrator-fast", ruleset).action).toBe("allow")
@@ -172,7 +173,7 @@ describe("permission.task with real config files", () => {
     () =>
       Effect.gen(function* () {
         const config = yield* load
-        const ruleset = Permission.fromConfig(config.permission ?? {})
+        const ruleset = Permission.merge(...ConfigPermission.toLayers(config.permission).map((p) => Permission.fromConfig(p)))
         // general and code-reviewer should be ask, orchestrator-* denied
         expect(Permission.evaluate("task", "general", ruleset).action).toBe("ask")
         expect(Permission.evaluate("task", "code-reviewer", ruleset).action).toBe("ask")
@@ -196,7 +197,7 @@ describe("permission.task with real config files", () => {
     () =>
       Effect.gen(function* () {
         const config = yield* load
-        const ruleset = Permission.fromConfig(config.permission ?? {})
+        const ruleset = Permission.merge(...ConfigPermission.toLayers(config.permission).map((p) => Permission.fromConfig(p)))
         expect(Permission.evaluate("task", "general", ruleset).action).toBe("allow")
         expect(Permission.evaluate("task", "code-reviewer", ruleset).action).toBe("deny")
         // Unspecified agents default to "ask"
@@ -220,7 +221,7 @@ describe("permission.task with real config files", () => {
     () =>
       Effect.gen(function* () {
         const config = yield* load
-        const ruleset = Permission.fromConfig(config.permission ?? {})
+        const ruleset = Permission.merge(...ConfigPermission.toLayers(config.permission).map((p) => Permission.fromConfig(p)))
 
         // Verify task permissions
         expect(Permission.evaluate("task", "general", ruleset).action).toBe("allow")
@@ -258,7 +259,7 @@ describe("permission.task with real config files", () => {
     () =>
       Effect.gen(function* () {
         const config = yield* load
-        const ruleset = Permission.fromConfig(config.permission ?? {})
+        const ruleset = Permission.merge(...ConfigPermission.toLayers(config.permission).map((p) => Permission.fromConfig(p)))
 
         // Last matching rule wins - "*" deny is last, so all agents are denied
         expect(Permission.evaluate("task", "general", ruleset).action).toBe("deny")
@@ -289,7 +290,7 @@ describe("permission.task with real config files", () => {
     () =>
       Effect.gen(function* () {
         const config = yield* load
-        const ruleset = Permission.fromConfig(config.permission ?? {})
+        const ruleset = Permission.merge(...ConfigPermission.toLayers(config.permission).map((p) => Permission.fromConfig(p)))
 
         // Evaluate uses findLast - "general" allow comes after "*" deny
         expect(Permission.evaluate("task", "general", ruleset).action).toBe("allow")
