@@ -982,6 +982,7 @@ describe("session.compaction.process", () => {
         expect(summary?.role).toBe("assistant")
         if (summary?.role === "assistant") {
           expect(JSON.stringify(summary.error)).toContain("experimental.chat.system.transform failed")
+          expect(summary.finish).toBe("error")
           expect(summary.time.completed).toBeNumber()
         }
         expect((yield* status.get(session.id)).type).toBe("idle")
@@ -1012,6 +1013,7 @@ describe("session.compaction.process", () => {
         expect(summary?.role).toBe("assistant")
         if (summary?.role === "assistant") {
           expect(JSON.stringify(summary.error)).toContain("experimental.chat.messages.transform failed")
+          expect(summary.finish).toBe("error")
           expect(summary.time.completed).toBeNumber()
         }
         expect((yield* status.get(session.id)).type).toBe("idle")
@@ -1042,6 +1044,7 @@ describe("session.compaction.process", () => {
         expect(summary?.role).toBe("assistant")
         if (summary?.role === "assistant") {
           expect(JSON.stringify(summary.error)).toContain("experimental.session.compacting failed")
+          expect(summary.finish).toBe("error")
           expect(summary.time.completed).toBeNumber()
         }
         expect((yield* status.get(session.id)).type).toBe("idle")
@@ -1072,6 +1075,7 @@ describe("session.compaction.process", () => {
         expect(summary?.role).toBe("assistant")
         if (summary?.role === "assistant") {
           expect(JSON.stringify(summary.error)).toContain("processor create failed")
+          expect(summary.finish).toBe("error")
           expect(summary.time.completed).toBeNumber()
         }
         expect((yield* status.get(session.id)).type).toBe("idle")

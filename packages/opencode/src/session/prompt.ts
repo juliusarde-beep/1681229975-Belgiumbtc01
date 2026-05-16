@@ -1763,6 +1763,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           const finalizeFailedAssistant = (error: unknown) =>
             Effect.gen(function* () {
               msg.error = MessageV2.fromError(error, { providerID: model.providerID })
+              msg.finish = "error"
               msg.time.completed = Date.now()
               yield* sessions.updateMessage(msg)
               if (flags.experimentalEventSystem) {

@@ -193,6 +193,18 @@ function failingMessagesTransformPlugin() {
   })
 }
 
+function failingCompactingPlugin() {
+  return Layer.mock(Plugin.Service)({
+    trigger: <Name extends string, Input, Output>(name: Name, _input: Input, output: Output) =>
+      Effect.sync(() => {
+        if (name === "experimental.session.compacting") throw new Error("session compacting failed")
+        return output
+      }),
+    list: () => Effect.succeed([]),
+    init: () => Effect.void,
+  })
+}
+
 const hookOrder: string[] = []
 
 const lsp = Layer.succeed(
@@ -313,6 +325,7 @@ const transformIt = testEffect(makeHttp({ plugin: messagesTransformPlugin("plugi
 const hookOrderIt = testEffect(makeHttp({ plugin: hookOrderPlugin(hookOrder) }))
 const failingSystemIt = testEffect(makeHttp({ plugin: failingSystemTransformPlugin() }))
 const failingMessagesIt = testEffect(makeHttp({ plugin: failingMessagesTransformPlugin() }))
+const failingCompactingIt = testEffect(makeHttp({ plugin: failingCompactingPlugin() }))
 const failingProcessorIt = testEffect(makeHttp({ processor: "failing" }))
 
 // Config that registers a custom "test" provider with a "test-model" model
@@ -632,8 +645,14 @@ failingSystemIt.instance(
       expect(result.info.role).toBe("assistant")
       if (result.info.role === "assistant") {
         expect(JSON.stringify(result.info.error)).toContain("system transform failed")
+        expect(result.info.finish).toBe("error")
         expect(result.info.time.completed).toBeNumber()
       }
+      const retry = yield* prompt.loop({ sessionID: chat.id })
+      expect(retry.info.id).toBe(result.info.id)
+      expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
+        1,
+      )
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
@@ -663,8 +682,14 @@ failingMessagesIt.instance(
       expect(result.info.role).toBe("assistant")
       if (result.info.role === "assistant") {
         expect(JSON.stringify(result.info.error)).toContain("messages transform failed")
+        expect(result.info.finish).toBe("error")
         expect(result.info.time.completed).toBeNumber()
       }
+      const retry = yield* prompt.loop({ sessionID: chat.id })
+      expect(retry.info.id).toBe(result.info.id)
+      expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
+        1,
+      )
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
@@ -694,8 +719,54 @@ failingProcessorIt.instance(
       expect(result.info.role).toBe("assistant")
       if (result.info.role === "assistant") {
         expect(JSON.stringify(result.info.error)).toContain("processor create failed")
+        expect(result.info.finish).toBe("error")
         expect(result.info.time.completed).toBeNumber()
       }
+      const retry = yield* prompt.loop({ sessionID: chat.id })
+      expect(retry.info.id).toBe(result.info.id)
+      expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
+        1,
+      )
+      expect((yield* status.get(chat.id)).type).toBe("idle")
+    }),
+  { git: true },
+)
+
+failingCompactingIt.instance(
+  "does not retry failed pre-stream compaction summaries",
+  () =>
+    Effect.gen(function* () {
+      yield* useServerConfig(providerCfg)
+      const compact = yield* SessionCompaction.Service
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const status = yield* SessionStatus.Service
+      const chat = yield* sessions.create({
+        title: "Compaction pre-stream failure",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* compact.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+
+      const result = yield* prompt.loop({ sessionID: chat.id })
+
+      expect(result.info.role).toBe("assistant")
+      if (result.info.role === "assistant") {
+        expect(result.info.summary).toBe(true)
+        expect(JSON.stringify(result.info.error)).toContain("session compacting failed")
+        expect(result.info.finish).toBe("error")
+      }
+      const retry = yield* prompt.loop({ sessionID: chat.id })
+      const summaries = (yield* sessions.messages({ sessionID: chat.id })).filter(
+        (msg) => msg.info.role === "assistant" && msg.info.summary,
+      )
+      expect(retry.info.id).toBe(result.info.id)
+      expect(summaries).toHaveLength(1)
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },

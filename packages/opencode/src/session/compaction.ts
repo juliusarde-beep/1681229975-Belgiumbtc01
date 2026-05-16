@@ -432,6 +432,7 @@ export const layer = Layer.effect(
       const finalizeFailedSummary = (error: unknown) =>
         Effect.gen(function* () {
           msg.error = MessageV2.fromError(error, { providerID: model.providerID })
+          msg.finish = "error"
           msg.time.completed = Date.now()
           yield* session.updateMessage(msg)
           if (!msg.summary && flags.experimentalEventSystem) {
