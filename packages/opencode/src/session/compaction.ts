@@ -506,7 +506,6 @@ export const layer = Layer.effect(
         sessionID: input.sessionID,
         tools: {},
         system,
-        systemPrebuilt: true,
         messages: [
           ...prepared.messages,
           {

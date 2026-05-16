@@ -39,13 +39,8 @@ export type StreamInput = {
   model: Provider.Model
   agent: Agent.Info
   permission?: Permission.Ruleset
+  /** Final system prompt for this request. Callers own system assembly and chat system-transform hooks. */
   system: string[]
-  /**
-   * Use the provided system as-is. Callers set this when they have already
-   * applied the chat system-transform pipeline for this request, or when the
-   * request intentionally does not participate in chat transform hooks.
-   */
-  systemPrebuilt?: boolean
   messages: ModelMessage[]
   small?: boolean
   tools: Record<string, Tool>
@@ -133,23 +128,7 @@ const live: Layer.Layer<
       // TODO: move this to a proper hook
       const isOpenaiOauth = item.id === "openai" && info?.type === "oauth"
 
-      const system = input.systemPrebuilt
-        ? input.system
-        : buildSystem({
-            agent: input.agent,
-            model: input.model,
-            parts: input.system,
-            user: input.user,
-          })
-      if (!input.systemPrebuilt) {
-        const header = system[0]
-        yield* plugin.trigger(
-          "experimental.chat.system.transform",
-          { sessionID: input.sessionID, model: input.model },
-          { system },
-        )
-        rejoinSystemForCaching(system, header)
-      }
+      const system = input.system
 
       const variant =
         !input.small && input.model.variants && input.user.model.variant
