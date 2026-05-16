@@ -653,6 +653,14 @@ failingSystemIt.instance(
       expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
         1,
       )
+      const projected = yield* SessionV2.Service.use((session) => session.messages({ sessionID: chat.id })).pipe(
+        Effect.provide(SessionV2.layer),
+      )
+      expect(projected.find((message) => message.type === "assistant")).toMatchObject({
+        type: "assistant",
+        finish: "error",
+        error: { message: expect.stringContaining("system transform failed") },
+      })
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
@@ -690,6 +698,14 @@ failingMessagesIt.instance(
       expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
         1,
       )
+      const projected = yield* SessionV2.Service.use((session) => session.messages({ sessionID: chat.id })).pipe(
+        Effect.provide(SessionV2.layer),
+      )
+      expect(projected.find((message) => message.type === "assistant")).toMatchObject({
+        type: "assistant",
+        finish: "error",
+        error: { message: expect.stringContaining("messages transform failed") },
+      })
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
@@ -727,6 +743,14 @@ failingProcessorIt.instance(
       expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
         1,
       )
+      const projected = yield* SessionV2.Service.use((session) => session.messages({ sessionID: chat.id })).pipe(
+        Effect.provide(SessionV2.layer),
+      )
+      expect(projected.find((message) => message.type === "assistant")).toMatchObject({
+        type: "assistant",
+        finish: "error",
+        error: { message: expect.stringContaining("processor create failed") },
+      })
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
@@ -767,6 +791,17 @@ failingCompactingIt.instance(
       )
       expect(retry.info.id).toBe(result.info.id)
       expect(summaries).toHaveLength(1)
+      const projected = yield* SessionV2.Service.use((session) => session.messages({ sessionID: chat.id })).pipe(
+        Effect.provide(SessionV2.layer),
+      )
+      expect(projected.find((message) => message.type === "compaction")).toMatchObject({
+        type: "compaction",
+        summary: expect.stringContaining("Compaction failed: session compacting failed"),
+      })
+      const context = yield* SessionV2.Service.use((session) => session.context(chat.id)).pipe(
+        Effect.provide(SessionV2.layer),
+      )
+      expect(context.find((message) => message.type === "user")).toMatchObject({ type: "user", text: "hello" })
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },

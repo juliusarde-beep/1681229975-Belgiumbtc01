@@ -75,6 +75,7 @@ interface ProcessorContext extends Input {
   toolcalls: Record<string, ToolCall>
   shouldBreak: boolean
   snapshot: string | undefined
+  stepStarted: boolean
   blocked: boolean
   needsCompaction: boolean
   currentText: MessageV2.TextPart | undefined
@@ -115,6 +116,7 @@ export const layer = Layer.effect(
         toolcalls: {},
         shouldBreak: false,
         snapshot: initialSnapshot,
+        stepStarted: false,
         blocked: false,
         needsCompaction: false,
         currentText: undefined,
@@ -465,6 +467,7 @@ export const layer = Layer.effect(
 
           case "start-step":
             if (!ctx.snapshot) ctx.snapshot = yield* snapshot.track()
+            ctx.stepStarted = true
             if (!ctx.assistantMessage.summary) {
               // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
               if (flags.experimentalEventSystem) {
@@ -700,6 +703,20 @@ export const layer = Layer.effect(
         if (!ctx.assistantMessage.summary) {
           // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
           if (flags.experimentalEventSystem) {
+            if (!ctx.stepStarted) {
+              yield* events.publish(SessionEvent.Step.Started, {
+                sessionID: ctx.sessionID,
+                agent: input.assistantMessage.agent,
+                model: {
+                  id: ModelV2.ID.make(ctx.model.id),
+                  providerID: ProviderV2.ID.make(ctx.model.providerID),
+                  variant: ModelV2.VariantID.make(input.assistantMessage.variant ?? "default"),
+                },
+                snapshot: ctx.snapshot,
+                timestamp: DateTime.makeUnsafe(Date.now()),
+              })
+              ctx.stepStarted = true
+            }
             yield* events.publish(SessionEvent.Step.Failed, {
               sessionID: ctx.sessionID,
               error: {

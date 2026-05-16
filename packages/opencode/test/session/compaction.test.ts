@@ -1239,8 +1239,16 @@ describe("session.compaction.process", () => {
         yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
 
         const part = yield* readCompactionPart(session.id)
+        const context = yield* SessionV2.Service.use((svc) => svc.context(session.id)).pipe(
+          Effect.provide(SessionV2.defaultLayer),
+        )
         expect(part?.type).toBe("compaction")
         expect(part?.tail_start_id).toBeUndefined()
+        expect(context.find((message) => message.type === "compaction")).toMatchObject({
+          type: "compaction",
+          summary: "summary",
+        })
+        expect(context.some((message) => message.type === "user" && message.text.includes("first"))).toBe(false)
         expect(captured).toContain("yyyy")
       }).pipe(withCompaction({ llm: stub.layer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 20 }) }))
     },
@@ -1489,6 +1497,75 @@ describe("session.compaction.process", () => {
           expect(Cause.hasInterrupts(exit.cause)).toBe(true)
           expect(Date.now() - start).toBeLessThan(250)
         }
+      }).pipe(withCompaction({ llm: stub.layer }))
+    },
+    { git: true },
+  )
+
+  itCompaction.instance(
+    "projects interrupted compaction after processor starts",
+    () => {
+      const stub = llm()
+      stub.push(
+        Stream.fromAsyncIterable(
+          {
+            async *[Symbol.asyncIterator]() {
+              yield { type: "start" } as LLM.Event
+              throw new APICallError({
+                message: "boom",
+                url: "https://example.com/v1/chat/completions",
+                requestBodyValues: {},
+                statusCode: 503,
+                responseHeaders: { "retry-after-ms": "10000" },
+                responseBody: '{"error":"boom"}',
+                isRetryable: true,
+              })
+            },
+          },
+          (err) => err,
+        ),
+      )
+
+      return Effect.gen(function* () {
+        const compact = yield* SessionCompaction.Service
+        const ssn = yield* SessionNs.Service
+        const bus = yield* Bus.Service
+        const ready = yield* Deferred.make<void>()
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "hello")
+        yield* compact.create({ sessionID: session.id, agent: "build", model: ref, auto: false })
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        const compaction = msgs.find((msg) => msg.parts.some((part) => part.type === "compaction"))
+        if (!compaction) throw new Error("missing compaction message")
+        const off = yield* bus.subscribeCallback(SessionStatus.Event.Status, (evt) => {
+          if (evt.properties.sessionID !== session.id) return
+          if (evt.properties.status.type !== "retry") return
+          Deferred.doneUnsafe(ready, Effect.void)
+        })
+        yield* Effect.addFinalizer(() => Effect.sync(off))
+
+        const fiber = yield* SessionCompaction.use
+          .process({
+            parentID: compaction.info.id,
+            messages: msgs,
+            sessionID: session.id,
+            auto: false,
+          })
+          .pipe(Effect.forkChild)
+
+        yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
+        yield* Fiber.interrupt(fiber)
+        const exit = yield* Fiber.await(fiber).pipe(Effect.timeout("250 millis"))
+        const projected = yield* SessionV2.Service.use((svc) => svc.messages({ sessionID: session.id })).pipe(
+          Effect.provide(SessionV2.defaultLayer),
+        )
+
+        expect(Exit.isFailure(exit)).toBe(true)
+        if (Exit.isFailure(exit)) expect(Cause.hasInterrupts(exit.cause)).toBe(true)
+        expect(projected.find((message) => message.type === "compaction")).toMatchObject({
+          type: "compaction",
+          summary: "Compaction interrupted",
+        })
       }).pipe(withCompaction({ llm: stub.layer }))
     },
     { git: true },
