@@ -10,8 +10,9 @@ import { testEffect } from "../lib/effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Bus } from "../../src/bus"
 
+const bus = Bus.layer
 const it = testEffect(
-  Layer.mergeAll(Question.layer.pipe(Layer.provideMerge(Bus.layer)), CrossSpawnSpawner.defaultLayer),
+  Layer.mergeAll(Question.layer.pipe(Layer.provide(bus)), bus, CrossSpawnSpawner.defaultLayer),
 )
 
 const askEffect = Effect.fn("QuestionTest.ask")(function* (input: {
@@ -268,6 +269,45 @@ it.instance(
       if (Exit.isFailure(exit)) {
         expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "Question.NotFoundError", requestID: "que_unknown" })
       }
+    }),
+  { git: true },
+)
+
+it.instance(
+  "interrupt - publishes Rejected event so TUI orphans get dismissed",
+  () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const received: { sessionID: SessionID; requestID: QuestionID }[] = []
+      const off = yield* bus.subscribeCallback(Question.Event.Rejected, (evt) => {
+        received.push({ sessionID: evt.properties.sessionID, requestID: evt.properties.requestID })
+      })
+
+      const fiber = yield* askEffect({
+        sessionID: SessionID.make("ses_test"),
+        questions: [
+          {
+            question: "What would you like to do?",
+            header: "Action",
+            options: [{ label: "Option 1", description: "First option" }],
+          },
+        ],
+      }).pipe(Effect.forkScoped)
+
+      const pending = yield* waitForPending(1)
+      const requestID = pending[0].id
+
+      // Simulate the tool execution being interrupted before the user replies
+      // (session ended, parent killed, scope torn down, etc.).
+      yield* Fiber.interrupt(fiber)
+
+      // Wait briefly for finalizer to publish the synthetic Rejected event.
+      yield* Effect.sleep("10 millis")
+      off()
+
+      expect(received).toEqual([{ sessionID: SessionID.make("ses_test"), requestID }])
+      const after = yield* listEffect
+      expect(after.length).toBe(0)
     }),
   { git: true },
 )
