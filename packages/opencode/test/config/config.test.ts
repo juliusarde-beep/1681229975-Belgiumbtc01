@@ -123,6 +123,12 @@ async function writeConfig(dir: string, config: object, name = "opencode.json") 
   await Filesystem.write(path.join(dir, name), JSON.stringify(config))
 }
 
+async function writeFragment(dir: string, name: string, config: object | string) {
+  const cfg = path.join(dir, "config.d")
+  await fs.mkdir(cfg, { recursive: true })
+  await Filesystem.write(path.join(cfg, name), typeof config === "string" ? config : JSON.stringify(config))
+}
+
 async function check(map: (dir: string) => string) {
   if (process.platform !== "win32") return
   await using globalTmp = await tmpdir()
@@ -455,6 +461,196 @@ test("jsonc overrides json in the same directory", async () => {
       expect(config.username).toBe("base")
     },
   })
+})
+
+test("loads global config.d fragments after main config", async () => {
+  await using globalTmp = await tmpdir()
+  await using tmp = await tmpdir()
+  const prev = Global.Path.config
+  ;(Global.Path as { config: string }).config = globalTmp.path
+  await clear()
+
+  try {
+    await writeConfig(globalTmp.path, {
+      $schema: "https://opencode.ai/config.json",
+      model: "test/base",
+      username: "base-user",
+    })
+    await writeFragment(globalTmp.path, "10-user.jsonc", {
+      username: "fragment-user",
+      permission: {
+        bash: {
+          "git status *": "allow",
+        },
+      },
+    })
+
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const config = await load()
+        expect(config.model).toBe("test/base")
+        expect(config.username).toBe("fragment-user")
+        expect(config.permission?.bash).toEqual({
+          "git status *": "allow",
+        })
+      },
+    })
+  } finally {
+    await Instance.disposeAll()
+    ;(Global.Path as { config: string }).config = prev
+    await clear()
+  }
+})
+
+test("loads .opencode config.d fragments in alphabetical order", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      const cfg = path.join(dir, ".opencode")
+      await fs.mkdir(cfg, { recursive: true })
+      await writeConfig(
+        cfg,
+        {
+          $schema: "https://opencode.ai/config.json",
+          username: "main-user",
+          permission: {
+            bash: {
+              "git status *": "allow",
+              "git diff *": "allow",
+              "npm test *": "ask",
+              "docker inspect *": "deny",
+            },
+          },
+          plugin: ["main-plugin"],
+          instructions: ["main.md"],
+        },
+        "opencode.json",
+      )
+      await writeFragment(cfg, "10-base.jsonc", {
+        permission: {
+          bash: {
+            "pytest *": "allow",
+          },
+        },
+        plugin: ["base-plugin"],
+        instructions: ["base.md"],
+      })
+      await writeFragment(cfg, "20-override.json", {
+        username: "fragment-user",
+        permission: {
+          bash: {
+            "npm test *": "allow",
+            "docker inspect *": "ask",
+          },
+        },
+        plugin: ["extra-plugin"],
+        instructions: ["extra.md"],
+      })
+    },
+  })
+
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      const config = await load()
+      expect(config.username).toBe("fragment-user")
+      expect(config.permission?.bash).toEqual({
+        "git status *": "allow",
+        "git diff *": "allow",
+        "npm test *": "allow",
+        "docker inspect *": "ask",
+        "pytest *": "allow",
+      })
+      expect(config.plugin?.some((item) => item.includes("main-plugin"))).toBe(true)
+      expect(config.plugin?.some((item) => item.includes("base-plugin"))).toBe(true)
+      expect(config.plugin?.some((item) => item.includes("extra-plugin"))).toBe(true)
+      expect(config.instructions).toEqual(["main.md", "base.md", "extra.md"])
+    },
+  })
+})
+
+test("supports env and file substitutions in config.d fragments", async () => {
+  const prev = process.env.TEST_CONFIG_D_VAR
+  process.env.TEST_CONFIG_D_VAR = "test-user"
+
+  try {
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        const cfg = path.join(dir, ".opencode")
+        await fs.mkdir(cfg, { recursive: true })
+        await fs.mkdir(path.join(cfg, "config.d"), { recursive: true })
+        await Filesystem.write(path.join(cfg, "config.d", "secret.txt"), "test/model")
+        await writeFragment(
+          cfg,
+          "10-subst.jsonc",
+          `{
+          "$schema": "https://opencode.ai/config.json",
+          "username": "{env:TEST_CONFIG_D_VAR}",
+          "model": "{file:secret.txt}"
+        }`,
+        )
+      },
+    })
+
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const config = await load()
+        expect(config.username).toBe("test-user")
+        expect(config.model).toBe("test/model")
+      },
+    })
+  } finally {
+    if (prev === undefined) delete process.env.TEST_CONFIG_D_VAR
+    else process.env.TEST_CONFIG_D_VAR = prev
+  }
+})
+
+test("throws for invalid config.d fragments", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      const cfg = path.join(dir, ".opencode")
+      await fs.mkdir(cfg, { recursive: true })
+      await writeFragment(cfg, "10-bad.json", "{ invalid json }")
+    },
+  })
+
+  await Instance.provide({
+    directory: tmp.path,
+    fn: async () => {
+      await expect(load()).rejects.toThrow()
+    },
+  })
+})
+
+test("loads config.d fragments from OPENCODE_CONFIG_DIR", async () => {
+  const prev = process.env.OPENCODE_CONFIG_DIR
+
+  await using tmp = await tmpdir<string>({
+    init: async (dir) => {
+      const cfg = path.join(dir, "custom")
+      await fs.mkdir(cfg, { recursive: true })
+      await writeFragment(cfg, "10-user.json", {
+        username: "custom-user",
+      })
+      return cfg
+    },
+  })
+
+  process.env.OPENCODE_CONFIG_DIR = tmp.extra
+
+  try {
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const config = await load()
+        expect(config.username).toBe("custom-user")
+      },
+    })
+  } finally {
+    if (prev === undefined) delete process.env.OPENCODE_CONFIG_DIR
+    else process.env.OPENCODE_CONFIG_DIR = prev
+  }
 })
 
 test("handles environment variable substitution", async () => {
@@ -2332,6 +2528,36 @@ describe("OPENCODE_DISABLE_PROJECT_CONFIG", () => {
           // Project .opencode should NOT be in directories list
           const hasProjectOpencode = directories.some((d) => d.startsWith(tmp.path))
           expect(hasProjectOpencode).toBe(false)
+        },
+      })
+    } finally {
+      if (originalEnv === undefined) {
+        delete process.env["OPENCODE_DISABLE_PROJECT_CONFIG"]
+      } else {
+        process.env["OPENCODE_DISABLE_PROJECT_CONFIG"] = originalEnv
+      }
+    }
+  })
+
+  test("skips project config.d fragments when flag is set", async () => {
+    const originalEnv = process.env["OPENCODE_DISABLE_PROJECT_CONFIG"]
+    process.env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "true"
+
+    try {
+      await using tmp = await tmpdir({
+        init: async (dir) => {
+          const cfg = path.join(dir, ".opencode")
+          await fs.mkdir(cfg, { recursive: true })
+          await writeFragment(cfg, "10-user.json", {
+            username: "project-user",
+          })
+        },
+      })
+      await Instance.provide({
+        directory: tmp.path,
+        fn: async () => {
+          const config = await load()
+          expect(config.username).not.toBe("project-user")
         },
       })
     } finally {
