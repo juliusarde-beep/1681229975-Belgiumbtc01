@@ -597,17 +597,33 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           })
         },
         more: createMemo(() => current()[0].session.length >= current()[0].limit),
-        archive: async (sessionID: string) => {
+        archive: (sessionID: string) => {
           const directory = sdk.directory
           const client = sdk.client
-          const [, setStore] = globalSync.child(directory)
-          await client.session.update({ sessionID, time: { archived: Date.now() } })
+          const [store, setStore] = globalSync.child(directory)
+          const session = (() => {
+            const match = Binary.search(store.session, sessionID, (s) => s.id)
+            return match.found ? store.session[match.index] : undefined
+          })()
+
+          // Optimistic: remove immediately
           setStore(
             produce((draft) => {
               const match = Binary.search(draft.session, sessionID, (s) => s.id)
               if (match.found) draft.session.splice(match.index, 1)
             }),
           )
+
+          client.session.update({ sessionID, time: { archived: Date.now() } }).catch(() => {
+            // Rollback: re-insert session
+            if (!session) return
+            setStore(
+              produce((draft) => {
+                const result = Binary.search(draft.session, sessionID, (s) => s.id)
+                if (!result.found) draft.session.splice(result.index, 0, session)
+              }),
+            )
+          })
         },
       },
       absolute,

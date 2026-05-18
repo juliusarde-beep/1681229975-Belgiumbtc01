@@ -735,7 +735,8 @@ export function MessageTimeline(props: {
   const titleMutation = useMutation(() => ({
     mutationFn: (input: { id: string; title: string }) =>
       sdk.client.session.update({ sessionID: input.id, title: input.title }),
-    onSuccess: (_, input) => {
+    onMutate: (input) => {
+      const prev = sync.session.get(input.id)?.title
       sync.set(
         produce((draft) => {
           const index = draft.session.findIndex((s) => s.id === input.id)
@@ -743,8 +744,17 @@ export function MessageTimeline(props: {
         }),
       )
       setTitle("editing", false)
+      return { prev }
     },
-    onError: (err) => {
+    onError: (err, input, context) => {
+      if (context?.prev !== undefined) {
+        sync.set(
+          produce((draft) => {
+            const index = draft.session.findIndex((s) => s.id === input.id)
+            if (index !== -1) draft.session[index].title = context.prev!
+          }),
+        )
+      }
       showToast({
         title: language.t("common.requestFailed"),
         description: errorMessage(err),
@@ -834,7 +844,7 @@ export function MessageTimeline(props: {
     navigate(`/${params.dir}/session`)
   }
 
-  const archiveSession = async (sessionID: string) => {
+  const archiveSession = (sessionID: string) => {
     const session = sync.session.get(sessionID)
     if (!session) return
 
@@ -842,26 +852,31 @@ export function MessageTimeline(props: {
     const index = sessions.findIndex((s) => s.id === sessionID)
     const nextSession = index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
 
-    await sdk.client.session
-      .update({ sessionID, time: { archived: Date.now() } })
-      .then(() => {
-        sync.set(
-          produce((draft) => {
-            const index = draft.session.findIndex((s) => s.id === sessionID)
-            if (index !== -1) draft.session.splice(index, 1)
-          }),
-        )
-        navigateAfterSessionRemoval(sessionID, session.parentID, nextSession?.id)
+    // Optimistic: remove immediately and navigate
+    sync.set(
+      produce((draft) => {
+        const match = Binary.search(draft.session, sessionID, (s) => s.id)
+        if (match.found) draft.session.splice(match.index, 1)
+      }),
+    )
+    navigateAfterSessionRemoval(sessionID, session.parentID, nextSession?.id)
+
+    sdk.client.session.update({ sessionID, time: { archived: Date.now() } }).catch((err) => {
+      // Rollback: re-insert session
+      sync.set(
+        produce((draft) => {
+          const result = Binary.search(draft.session, sessionID, (s) => s.id)
+          if (!result.found) draft.session.splice(result.index, 0, session)
+        }),
+      )
+      showToast({
+        title: language.t("common.requestFailed"),
+        description: errorMessage(err),
       })
-      .catch((err) => {
-        showToast({
-          title: language.t("common.requestFailed"),
-          description: errorMessage(err),
-        })
-      })
+    })
   }
 
-  const deleteSession = async (sessionID: string) => {
+  const deleteSession = (sessionID: string) => {
     const session = sync.session.get(sessionID)
     if (!session) return false
 
@@ -869,10 +884,53 @@ export function MessageTimeline(props: {
     const index = sessions.findIndex((s) => s.id === sessionID)
     const nextSession = index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
 
-    const result = await sdk.client.session
+    // Collect sessions to remove (target + children) for rollback
+    const allSessions = sync.data.session ?? []
+    const removedSessions: typeof allSessions = []
+    const removed = new Set<string>([sessionID])
+    const byParent = new Map<string, string[]>()
+    for (const item of allSessions) {
+      if (item.parentID) {
+        const existing = byParent.get(item.parentID)
+        if (existing) existing.push(item.id)
+        else byParent.set(item.parentID, [item.id])
+      }
+    }
+    const stack = [sessionID]
+    while (stack.length) {
+      const parentID = stack.pop()
+      if (!parentID) continue
+      for (const child of byParent.get(parentID) ?? []) {
+        if (removed.has(child)) continue
+        removed.add(child)
+        stack.push(child)
+      }
+    }
+    for (const s of allSessions) {
+      if (removed.has(s.id)) removedSessions.push(s)
+    }
+
+    // Optimistic: remove immediately and navigate
+    sync.set(
+      produce((draft) => {
+        draft.session = draft.session.filter((s) => !removed.has(s.id))
+      }),
+    )
+    navigateAfterSessionRemoval(sessionID, session.parentID, nextSession?.id)
+
+    sdk.client.session
       .delete({ sessionID })
       .then((x) => x.data)
       .catch((err) => {
+        // Rollback: re-insert all removed sessions
+        sync.set(
+          produce((draft) => {
+            for (const s of removedSessions) {
+              const result = Binary.search(draft.session, s.id, (x) => x.id)
+              if (!result.found) draft.session.splice(result.index, 0, s)
+            }
+          }),
+        )
         showToast({
           title: language.t("session.delete.failed.title"),
           description: errorMessage(err),
@@ -880,44 +938,6 @@ export function MessageTimeline(props: {
         return false
       })
 
-    if (!result) return false
-
-    sync.set(
-      produce((draft) => {
-        const removed = new Set<string>([sessionID])
-
-        const byParent = new Map<string, string[]>()
-        for (const item of draft.session) {
-          const parentID = item.parentID
-          if (!parentID) continue
-          const existing = byParent.get(parentID)
-          if (existing) {
-            existing.push(item.id)
-            continue
-          }
-          byParent.set(parentID, [item.id])
-        }
-
-        const stack = [sessionID]
-        while (stack.length) {
-          const parentID = stack.pop()
-          if (!parentID) continue
-
-          const children = byParent.get(parentID)
-          if (!children) continue
-
-          for (const child of children) {
-            if (removed.has(child)) continue
-            removed.add(child)
-            stack.push(child)
-          }
-        }
-
-        draft.session = draft.session.filter((s) => !removed.has(s.id))
-      }),
-    )
-
-    navigateAfterSessionRemoval(sessionID, session.parentID, nextSession?.id)
     return true
   }
 
