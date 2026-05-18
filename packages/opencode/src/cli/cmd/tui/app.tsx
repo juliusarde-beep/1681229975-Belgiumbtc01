@@ -450,6 +450,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
         title: "Show command palette",
         category: "System",
         hidden: true,
+        slashName: "menu",
         run: () => {
           command.show()
         },

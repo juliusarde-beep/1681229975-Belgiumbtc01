@@ -34,6 +34,10 @@ function isVisiblePaletteCommand(entry: PaletteCommandEntry) {
   return entry.command.hidden !== true && entry.command.name !== COMMAND_PALETTE_DIALOG
 }
 
+function isVisibleSlashCommand(entry: PaletteCommandEntry) {
+  return entry.command.hidden !== true
+}
+
 function isSuggestedPaletteCommand(entry: PaletteCommandEntry) {
   const suggested = entry.command.suggested
   if (typeof suggested === "boolean") return suggested
@@ -53,13 +57,21 @@ export function CommandPaletteProvider(props: ParentProps) {
       })
       .filter(isVisiblePaletteCommand),
   )
+  const slashEntries = useKeymapSelector((keymap: OpenTuiKeymap) =>
+    keymap
+      .getCommandEntries({
+        visibility: "reachable",
+        namespace: "palette",
+      })
+      .filter(isVisibleSlashCommand),
+  )
 
   const run = (command: string) => {
     keymap.dispatchCommand(command)
   }
 
   const slashes = createMemo<SlashEntry[]>(() =>
-    entries().flatMap((entry) => {
+    slashEntries().flatMap((entry) => {
       const slashName = entry.command.slashName
       if (typeof slashName !== "string" || !slashName) return []
       const slashAliases = entry.command.slashAliases
