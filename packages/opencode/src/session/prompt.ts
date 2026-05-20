@@ -87,6 +87,36 @@ function isOrphanedInterruptedTool(part: MessageV2.ToolPart) {
   return part.state.status === "error" && part.state.metadata?.interrupted === true
 }
 
+function nextUnansweredUser(messages: MessageV2.WithParts[], after: MessageID) {
+  return messages.find((message): message is MessageV2.WithParts & { info: MessageV2.User } => {
+    if (message.info.role !== "user" || message.info.id <= after) {
+      return false
+    }
+    return !messages.some(
+      (candidate) =>
+        candidate.info.role === "assistant" &&
+        candidate.info.parentID === message.info.id &&
+        candidate.info.finish &&
+        !["tool-calls"].includes(candidate.info.finish),
+    )
+  })
+}
+
+function messagesForTurn(messages: MessageV2.WithParts[], userID: MessageID) {
+  return messages.filter((message) => {
+    if (message.info.role === "user") {
+      return message.info.id <= userID
+    }
+    return message.info.parentID <= userID
+  })
+}
+
+function userForTask(messages: MessageV2.WithParts[], task: MessageV2.CompactionPart | MessageV2.SubtaskPart) {
+  return messages.find((message): message is MessageV2.WithParts & { info: MessageV2.User } => {
+    return message.info.role === "user" && message.info.id === task.messageID
+  })?.info
+}
+
 export interface Interface {
   readonly cancel: (sessionID: SessionID) => Effect.Effect<void>
   readonly prompt: (input: PromptInput) => Effect.Effect<MessageV2.WithParts, Image.Error>
@@ -1233,7 +1263,7 @@ export const layer = Layer.effect(
       return yield* loop({ sessionID: input.sessionID })
     })
 
-    const lastAssistant = Effect.fnUntraced(function* (sessionID: SessionID) {
+    const finalAssistant = Effect.fnUntraced(function* (sessionID: SessionID) {
       const match = yield* sessions.findMessage(sessionID, (m) => m.info.role !== "user").pipe(Effect.orDie)
       if (Option.isSome(match)) return match.value
       const msgs = yield* sessions.messages({ sessionID, limit: 1 }).pipe(Effect.orDie)
@@ -1245,269 +1275,316 @@ export const layer = Layer.effect(
       function* (sessionID: SessionID) {
         const ctx = yield* InstanceState.context
         const slog = elog.with({ sessionID })
-        let structured: unknown
-        let step = 0
         const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
 
-        while (true) {
-          yield* status.set(sessionID, { type: "busy" })
-          yield* slog.info("loop", { step })
+        const runFrom: (queuedUser?: MessageV2.User) => Effect.Effect<void> = Effect.fnUntraced(function* (queuedUser?: MessageV2.User) {
+          const msgs = yield* MessageV2.filterCompactedEffect(sessionID)
+          const initialUser = queuedUser ?? MessageV2.latest(msgs).user
+          if (!initialUser) {
+            throw new Error("No user message found in stream. This should never happen.")
+          }
 
-          let msgs = yield* MessageV2.filterCompactedEffect(sessionID)
+          yield* slog.info("turn entry", { userID: initialUser.id })
+          return yield* runIteration(initialUser, 0)
+        })
 
-          const { user: lastUser, assistant: lastAssistant, finished: lastFinished, tasks } = MessageV2.latest(msgs)
+        const continueAfter = Effect.fnUntraced(function* (userID: MessageID) {
+          const msgs = yield* MessageV2.filterCompactedEffect(sessionID)
+          const queuedUser = nextUnansweredUser(msgs, userID)
+          if (!queuedUser) {
+            return
+          }
+          yield* slog.info("restarting loop for newer user message", { nextUserID: queuedUser.info.id })
+          return yield* runFrom(queuedUser.info)
+        })
 
-          if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
+        const runIteration: (initialUser: MessageV2.User, step: number) => Effect.Effect<void> = Effect.fnUntraced(function* (
+          initialUser: MessageV2.User,
+          step: number,
+        ) {
+            yield* status.set(sessionID, { type: "busy" })
+            yield* slog.info("loop", { step })
 
-          const lastAssistantMsg = msgs.findLast(
-            (msg) => msg.info.role === "assistant" && msg.info.id === lastAssistant?.id,
-          )
-          // Some providers return "stop" even when the assistant message contains
-          // tool calls. Keep the loop running so tool results can be sent back to
-          // the model, but ignore cleanup-marked interrupted orphans.
-          const hasToolCalls =
-            lastAssistantMsg?.parts.some(
-              (part) => part.type === "tool" && !part.metadata?.providerExecuted && !isOrphanedInterruptedTool(part),
-            ) ?? false
-
-          if (
-            lastAssistant?.finish &&
-            !["tool-calls"].includes(lastAssistant.finish) &&
-            !hasToolCalls &&
-            lastUser.id < lastAssistant.id
-          ) {
-            const orphan = lastAssistantMsg?.parts.find(
-              (part): part is MessageV2.ToolPart => part.type === "tool" && isOrphanedInterruptedTool(part),
+            const msgs = yield* MessageV2.filterCompactedEffect(sessionID)
+            const { assistant: latestAssistantInfo, finished: lastFinished, tasks } = MessageV2.latest(msgs)
+            const latestAssistantFullMsg = msgs.findLast(
+              (msg) => msg.info.role === "assistant" && msg.info.id === latestAssistantInfo?.id,
             )
-            if (orphan) {
-              yield* slog.warn("loop exit with orphaned interrupted tool", {
-                messageID: lastAssistant.id,
-                tool: orphan.tool,
-                callID: orphan.callID,
-              })
+            // Some providers return "stop" even when the assistant message contains
+            // tool calls. Keep the loop running so tool results can be sent back to
+            // the model, but ignore cleanup-marked interrupted orphans.
+            const hasToolCalls =
+              latestAssistantFullMsg?.parts.some(
+                (part) => part.type === "tool" && !part.metadata?.providerExecuted && !isOrphanedInterruptedTool(part),
+              ) ?? false
+
+            // Check if we should transition to a new turn or exit entirely.
+            // The parentID check ensures we don't observe a terminal assistant from a
+            // prior turn during the first iteration of a new turn — without it, after
+            // transitioning to a newer user we'd immediately exit on the previous turn's
+            // terminal assistant before ever calling the model for the new turn.
+            if (
+              latestAssistantInfo?.finish &&
+              !["tool-calls"].includes(latestAssistantInfo.finish) &&
+              !hasToolCalls &&
+              latestAssistantInfo.parentID === initialUser.id
+            ) {
+              const orphan = latestAssistantFullMsg?.parts.find(
+                (part): part is MessageV2.ToolPart => part.type === "tool" && isOrphanedInterruptedTool(part),
+              )
+              if (orphan) {
+                yield* slog.warn("loop exit with orphaned interrupted tool", {
+                  messageID: latestAssistantInfo.id,
+                  tool: orphan.tool,
+                  callID: orphan.callID,
+                })
+              }
+              return yield* continueAfter(initialUser.id)
             }
-            yield* slog.info("exiting loop")
-            break
-          }
 
-          step++
-          if (step === 1)
-            yield* title({
-              session,
-              modelID: lastUser.model.modelID,
-              providerID: lastUser.model.providerID,
-              history: msgs,
-            }).pipe(Effect.ignore, Effect.forkIn(scope))
+            const nextStep = step + 1
+            if (nextStep === 1) {
+              yield* title({
+                session,
+                modelID: initialUser.model.modelID,
+                providerID: initialUser.model.providerID,
+                history: msgs,
+              }).pipe(Effect.ignore, Effect.forkIn(scope))
+            }
 
-          const model = yield* getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID)
-          const task = tasks.pop()
+            const task = tasks.pop()
+            const activeUser = task ? (userForTask(msgs, task) ?? initialUser) : initialUser
+            const model = yield* getModel(activeUser.model.providerID, activeUser.model.modelID, sessionID)
 
-          if (task?.type === "subtask") {
-            yield* handleSubtask({ task, model, lastUser, sessionID, session, msgs })
-            continue
-          }
+            if (task?.type === "subtask") {
+              yield* handleSubtask({ task, model, lastUser: activeUser, sessionID, session, msgs })
+              if (task.command) {
+                return yield* continueAfter(activeUser.id)
+              }
+              return yield* runIteration(activeUser, nextStep)
+            }
 
-          if (task?.type === "compaction") {
-            const result = yield* compaction.process({
-              messages: msgs,
-              parentID: lastUser.id,
+            if (task?.type === "compaction") {
+              const result = yield* compaction.process({
+                messages: msgs,
+                parentID: activeUser.id,
+                sessionID,
+                auto: task.auto,
+                overflow: task.overflow,
+              })
+              if (result === "stop") {
+                return
+              }
+              return yield* runIteration(activeUser, nextStep)
+            }
+
+            if (
+              lastFinished &&
+              lastFinished.summary !== true &&
+              (yield* compaction.isOverflow({ tokens: lastFinished.tokens, model }))
+            ) {
+              yield* compaction.create({ sessionID, agent: activeUser.agent, model: activeUser.model, auto: true })
+              return yield* continueAfter(activeUser.id)
+            }
+
+            const agent = yield* agents.get(activeUser.agent)
+            if (!agent) {
+              const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
+              const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
+              const error = new NamedError.Unknown({ message: `Agent not found: "${activeUser.agent}".${hint}` })
+              yield* bus.publish(Session.Event.Error, { sessionID, error: error.toObject() })
+              throw error
+            }
+            const maxSteps = agent.steps ?? Infinity
+            const isLastStep = nextStep >= maxSteps
+            const messages = yield* SessionReminders.apply({ messages: messagesForTurn(msgs, activeUser.id), agent, session }).pipe(
+              Effect.provideService(RuntimeFlags.Service, flags),
+              Effect.provideService(AppFileSystem.Service, fsys),
+              Effect.provideService(Session.Service, sessions),
+            )
+
+            const msg: MessageV2.Assistant = {
+              id: MessageID.ascending(),
+              parentID: activeUser.id,
+              role: "assistant",
+              mode: agent.name,
+              agent: agent.name,
+              variant: activeUser.model.variant,
+              path: { cwd: ctx.directory, root: ctx.worktree },
+              cost: 0,
+              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+              modelID: model.id,
+              providerID: model.providerID,
+              time: { created: Date.now() },
               sessionID,
-              auto: task.auto,
-              overflow: task.overflow,
-            })
-            if (result === "stop") break
-            continue
-          }
-
-          if (
-            lastFinished &&
-            lastFinished.summary !== true &&
-            (yield* compaction.isOverflow({ tokens: lastFinished.tokens, model }))
-          ) {
-            yield* compaction.create({ sessionID, agent: lastUser.agent, model: lastUser.model, auto: true })
-            continue
-          }
-
-          const agent = yield* agents.get(lastUser.agent)
-          if (!agent) {
-            const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-            const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-            const error = new NamedError.Unknown({ message: `Agent not found: "${lastUser.agent}".${hint}` })
-            yield* bus.publish(Session.Event.Error, { sessionID, error: error.toObject() })
-            throw error
-          }
-          const maxSteps = agent.steps ?? Infinity
-          const isLastStep = step >= maxSteps
-          msgs = yield* SessionReminders.apply({ messages: msgs, agent, session }).pipe(
-            Effect.provideService(RuntimeFlags.Service, flags),
-            Effect.provideService(AppFileSystem.Service, fsys),
-            Effect.provideService(Session.Service, sessions),
-          )
-
-          const msg: MessageV2.Assistant = {
-            id: MessageID.ascending(),
-            parentID: lastUser.id,
-            role: "assistant",
-            mode: agent.name,
-            agent: agent.name,
-            variant: lastUser.model.variant,
-            path: { cwd: ctx.directory, root: ctx.worktree },
-            cost: 0,
-            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-            modelID: model.id,
-            providerID: model.providerID,
-            time: { created: Date.now() },
-            sessionID,
-          }
-          yield* sessions.updateMessage(msg)
-
-          const finalizeInterruptedAssistant = Effect.gen(function* () {
-            if (msg.time.completed) return
-            msg.error ??= MessageV2.fromError(new DOMException("Aborted", "AbortError"), {
-              providerID: msg.providerID,
-              aborted: true,
-            })
-            msg.time.completed = Date.now()
+            }
             yield* sessions.updateMessage(msg)
-          })
 
-          const handle = yield* processor
-            .create({
-              assistantMessage: msg,
-              sessionID,
-              model,
-            })
-            .pipe(Effect.onInterrupt(() => finalizeInterruptedAssistant))
-
-          const outcome: "break" | "continue" = yield* Effect.gen(function* () {
-            const lastUserMsg = msgs.findLast((m) => m.info.role === "user")
-            const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
-            const promptOps = yield* ops()
-
-            const tools = yield* SessionTools.resolve({
-              agent,
-              session,
-              model,
-              processor: handle,
-              bypassAgentCheck,
-              messages: msgs,
-              promptOps,
-            }).pipe(
-              Effect.provideService(Plugin.Service, plugin),
-              Effect.provideService(Permission.Service, permission),
-              Effect.provideService(ToolRegistry.Service, registry),
-              Effect.provideService(MCP.Service, mcp),
-              Effect.provideService(Truncate.Service, truncate),
-            )
-
-            if (lastUser.format?.type === "json_schema") {
-              tools["StructuredOutput"] = createStructuredOutputTool({
-                schema: lastUser.format.schema,
-                onSuccess(output) {
-                  structured = output
-                },
+            const finalizeInterruptedAssistant = Effect.gen(function* () {
+              if (msg.time.completed) {
+                return
+              }
+              msg.error ??= MessageV2.fromError(new DOMException("Aborted", "AbortError"), {
+                providerID: msg.providerID,
+                aborted: true,
               })
-            }
+              msg.time.completed = Date.now()
+              yield* sessions.updateMessage(msg)
+            })
 
-            if (step === 1)
-              yield* summary.summarize({ sessionID, messageID: lastUser.id }).pipe(Effect.ignore, Effect.forkIn(scope))
+            const handle = yield* processor
+              .create({
+                assistantMessage: msg,
+                sessionID,
+                model,
+              })
+              .pipe(Effect.onInterrupt(() => finalizeInterruptedAssistant))
 
-            if (step > 1 && lastFinished) {
-              for (const m of msgs) {
-                if (m.info.role !== "user" || m.info.id <= lastFinished.id) continue
-                for (const p of m.parts) {
-                  if (p.type !== "text" || p.ignored || p.synthetic) continue
-                  if (!p.text.trim()) continue
-                  p.text = [
-                    "<system-reminder>",
-                    "The user sent the following message:",
-                    p.text,
-                    "",
-                    "Please address this message and continue with your tasks.",
-                    "</system-reminder>",
-                  ].join("\n")
+            const outcome: "break" | "continue" = yield* Effect.gen(function* () {
+              let structured: unknown
+              const lastUserMsg = messages.findLast((m) => m.info.role === "user")
+              const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
+              const promptOps = yield* ops()
+
+              const tools = yield* SessionTools.resolve({
+                agent,
+                session,
+                model,
+                processor: handle,
+                bypassAgentCheck,
+                messages,
+                promptOps,
+              }).pipe(
+                Effect.provideService(Plugin.Service, plugin),
+                Effect.provideService(Permission.Service, permission),
+                Effect.provideService(ToolRegistry.Service, registry),
+                Effect.provideService(MCP.Service, mcp),
+                Effect.provideService(Truncate.Service, truncate),
+              )
+
+              if (activeUser.format?.type === "json_schema") {
+                tools["StructuredOutput"] = createStructuredOutputTool({
+                  schema: activeUser.format.schema,
+                  onSuccess(output) {
+                    structured = output
+                  },
+                })
+              }
+
+              if (nextStep === 1) {
+                yield* summary.summarize({ sessionID, messageID: activeUser.id }).pipe(Effect.ignore, Effect.forkIn(scope))
+              }
+
+              if (nextStep > 1 && lastFinished) {
+                for (const m of messages) {
+                  if (m.info.role !== "user" || m.info.id <= lastFinished.id) {
+                    continue
+                  }
+                  for (const p of m.parts) {
+                    if (p.type !== "text" || p.ignored || p.synthetic) {
+                      continue
+                    }
+                    if (!p.text.trim()) {
+                      continue
+                    }
+                    p.text = [
+                      "<system-reminder>",
+                      "The user sent the following message:",
+                      p.text,
+                      "",
+                      "Please address this message and continue with your tasks.",
+                      "</system-reminder>",
+                    ].join("\n")
+                  }
                 }
               }
-            }
 
-            yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
+              yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages })
 
-            const [skills, env, instructions, modelMsgs] = yield* Effect.all([
-              sys.skills(agent),
-              sys.environment(model),
-              instruction.system().pipe(Effect.orDie),
-              MessageV2.toModelMessagesEffect(msgs, model),
-            ])
-            const system = [...env, ...instructions, ...(skills ? [skills] : [])]
-            const format = lastUser.format ?? { type: "text" as const }
-            if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
-            const result = yield* handle.process({
-              user: lastUser,
-              agent,
-              permission: session.permission,
-              sessionID,
-              parentSessionID: session.parentID,
-              system,
-              messages: [...modelMsgs, ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS }] : [])],
-              tools,
-              model,
-              toolChoice: format.type === "json_schema" ? "required" : undefined,
-            })
-
-            if (structured !== undefined) {
-              handle.message.structured = structured
-              handle.message.finish = handle.message.finish ?? "stop"
-              yield* sessions.updateMessage(handle.message)
-              return "break" as const
-            }
-
-            const finished = handle.message.finish && !["tool-calls", "unknown"].includes(handle.message.finish)
-            if (finished && !handle.message.error) {
+              const [skills, env, instructions, modelMsgs] = yield* Effect.all([
+                sys.skills(agent),
+                sys.environment(model),
+                instruction.system().pipe(Effect.orDie),
+                MessageV2.toModelMessagesEffect(messages, model),
+              ])
+              const system = [...env, ...instructions, ...(skills ? [skills] : [])]
+              const format = activeUser.format ?? { type: "text" as const }
               if (format.type === "json_schema") {
-                handle.message.error = new MessageV2.StructuredOutputError({
-                  message: "Model did not produce structured output",
-                  retries: 0,
-                }).toObject()
+                system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
+              }
+              const result = yield* handle.process({
+                user: activeUser,
+                agent,
+                permission: session.permission,
+                sessionID,
+                parentSessionID: session.parentID,
+                system,
+                messages: [...modelMsgs, ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS }] : [])],
+                tools,
+                model,
+                toolChoice: format.type === "json_schema" ? "required" : undefined,
+              })
+
+              if (structured !== undefined) {
+                handle.message.structured = structured
+                handle.message.finish = handle.message.finish ?? "stop"
                 yield* sessions.updateMessage(handle.message)
                 return "break" as const
               }
-            }
 
-            if (result === "stop") return "break" as const
-            if (result === "compact") {
-              yield* compaction.create({
-                sessionID,
-                agent: lastUser.agent,
-                model: lastUser.model,
-                auto: true,
-                overflow: !handle.message.finish,
-              })
+              const finished = handle.message.finish && !["tool-calls", "unknown"].includes(handle.message.finish)
+              if (finished && !handle.message.error) {
+                if (format.type === "json_schema") {
+                  handle.message.error = new MessageV2.StructuredOutputError({
+                    message: "Model did not produce structured output",
+                    retries: 0,
+                  }).toObject()
+                  yield* sessions.updateMessage(handle.message)
+                  return "break" as const
+                }
+              }
+
+              if (result === "stop") {
+                return "break" as const
+              }
+              if (result === "compact") {
+                yield* compaction.create({
+                  sessionID,
+                  agent: activeUser.agent,
+                  model: activeUser.model,
+                  auto: true,
+                  overflow: !handle.message.finish,
+                })
+              }
+              return "continue" as const
+            }).pipe(
+              Effect.ensuring(instruction.clear(handle.message.id)),
+              Effect.onInterrupt(() => finalizeInterruptedAssistant),
+            )
+            if (outcome === "break") {
+              return yield* continueAfter(initialUser.id)
             }
-            return "continue" as const
-          }).pipe(
-            Effect.ensuring(instruction.clear(handle.message.id)),
-            Effect.onInterrupt(() => finalizeInterruptedAssistant),
-          )
-          if (outcome === "break") break
-          continue
-        }
+            return yield* runIteration(initialUser, nextStep)
+          })
+
+        yield* runFrom()
 
         yield* compaction.prune({ sessionID }).pipe(Effect.ignore, Effect.forkIn(scope))
-        return yield* lastAssistant(sessionID)
+        return yield* finalAssistant(sessionID)
       },
     )
 
     const loop: (input: LoopInput) => Effect.Effect<MessageV2.WithParts> = Effect.fn("SessionPrompt.loop")(function* (
       input: LoopInput,
     ) {
-      return yield* state.ensureRunning(input.sessionID, lastAssistant(input.sessionID), runLoop(input.sessionID))
+      return yield* state.ensureRunning(input.sessionID, finalAssistant(input.sessionID), runLoop(input.sessionID))
     })
 
     const shell: (input: ShellInput) => Effect.Effect<MessageV2.WithParts, Session.BusyError> = Effect.fn(
       "SessionPrompt.shell",
     )(function* (input: ShellInput) {
       const ready = yield* Latch.make()
-      return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input, ready), ready)
+      return yield* state.startShell(input.sessionID, finalAssistant(input.sessionID), shellImpl(input, ready), ready)
     })
 
     const command = Effect.fn("SessionPrompt.command")(function* (input: CommandInput) {

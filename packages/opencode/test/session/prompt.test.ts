@@ -1305,15 +1305,18 @@ it.instance(
       // Assert the LAST U1 assistant has finish="stop" and a text continuation
       const lastU1Assistant = u1Assistants[u1Assistants.length - 1]
       expect(lastU1Assistant).toBeDefined()
-      if (!lastU1Assistant || lastU1Assistant.info.role !== "assistant") throw new Error("expected assistant")
+      if (!lastU1Assistant || lastU1Assistant.info.role !== "assistant") {
+        throw new Error("expected assistant")
+      }
       expect(lastU1Assistant.info.finish).toBe("stop")
       const u1TextPart = lastU1Assistant.parts.find((p: MessageV2.Part): p is MessageV2.TextPart => p.type === "text")
       expect(u1TextPart).toBeDefined()
 
       // Assert the FIRST U1 assistant has finish="tool-calls" and completed tool
       const firstU1Assistant = u1Assistants[0]
-      if (!firstU1Assistant || firstU1Assistant.info.role !== "assistant")
+      if (!firstU1Assistant || firstU1Assistant.info.role !== "assistant") {
         throw new Error("expected assistant")
+      }
       expect(firstU1Assistant.info.finish).toBe("tool-calls")
       const u1ToolPart = firstU1Assistant.parts.find(
         (p: MessageV2.Part): p is CompletedToolPart => p.type === "tool" && p.state.status === "completed",
@@ -1323,11 +1326,180 @@ it.instance(
       // Assert the LAST U2 assistant has finish="stop" and a text part
       const lastU2Assistant = u2Assistants[u2Assistants.length - 1]
       expect(lastU2Assistant).toBeDefined()
-      if (!lastU2Assistant || lastU2Assistant.info.role !== "assistant")
+      if (!lastU2Assistant || lastU2Assistant.info.role !== "assistant") {
         throw new Error("expected assistant")
+      }
       expect(lastU2Assistant.info.finish).toBe("stop")
       const u2TextPart = lastU2Assistant.parts.find((p: MessageV2.Part): p is MessageV2.TextPart => p.type === "text")
       expect(u2TextPart).toBeDefined()
+    }),
+  3_000,
+)
+
+it.instance(
+  "does not reuse structured output for a queued text prompt (#28202 regression 3)",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const structuredGate = yield* Deferred.make<void>()
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "StructuredQueuedPrompt" })
+
+      yield* llm.push(
+        reply().wait(deferredAsPromise(structuredGate)).tool("StructuredOutput", { result: "U1" }).toolCalls(),
+      )
+      yield* llm.text("U2 response")
+
+      const u1ID = MessageID.ascending()
+      const u2ID = MessageID.ascending()
+
+      const u1Fiber = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          messageID: u1ID,
+          agent: "build",
+          model: ref,
+          parts: [{ type: "text", text: "U1" }],
+          format: {
+            type: "json_schema",
+            schema: {
+              type: "object",
+              properties: { result: { type: "string" } },
+              required: ["result"],
+            },
+            retryCount: 0,
+          },
+        })
+        .pipe(Effect.forkChild)
+
+      yield* llm.wait(1)
+
+      const u2Fiber = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          messageID: u2ID,
+          agent: "build",
+          model: ref,
+          parts: [{ type: "text", text: "U2" }],
+        })
+        .pipe(Effect.forkChild)
+
+      yield* pollWithTimeout(
+        Effect.gen(function* () {
+          const msgs = yield* sessions.messages({ sessionID: chat.id })
+          return msgs.some((m) => m.info.role === "user" && m.info.id === u2ID) ? true : undefined
+        }),
+        "U2 user message did not persist before structured output release",
+      )
+
+      yield* Deferred.succeed(structuredGate, void 0)
+
+      const [eu1, eu2] = yield* Effect.all([Fiber.await(u1Fiber), Fiber.await(u2Fiber)])
+      expect(Exit.isSuccess(eu1)).toBe(true)
+      expect(Exit.isSuccess(eu2)).toBe(true)
+
+      const msgs = yield* sessions.messages({ sessionID: chat.id })
+      const assistants = msgs.filter(
+        (msg): msg is MessageV2.WithParts & { info: MessageV2.Assistant } => msg.info.role === "assistant",
+      )
+      const u1Assistant = assistants.find((a) => a.info.parentID === u1ID)
+      const u2Assistant = assistants.find((a) => a.info.parentID === u2ID)
+
+      expect(u1Assistant?.info.structured).toEqual({ result: "U1" })
+      expect(u2Assistant?.info.structured).toBeUndefined()
+      expect(u2Assistant?.parts.some((part) => part.type === "text" && part.text === "U2 response")).toBe(true)
+    }),
+  3_000,
+)
+
+it.instance(
+  "processes multiple prompts queued during one active turn in order (#28202 regression 4)",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const toolResultGate = yield* Deferred.make<void>()
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "QueuedFIFO" })
+
+      yield* llm.push(reply().tool("test", { input: "u1" }).toolCalls())
+      yield* llm.hold("continuation from U1", deferredAsPromise(toolResultGate))
+      yield* llm.text("U2 response")
+      yield* llm.text("U3 response")
+
+      const u1ID = MessageID.ascending()
+      const u2ID = MessageID.ascending()
+      const u3ID = MessageID.ascending()
+
+      const u1Fiber = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          messageID: u1ID,
+          agent: "build",
+          model: ref,
+          parts: [{ type: "text", text: "U1" }],
+        })
+        .pipe(Effect.forkChild)
+
+      yield* llm.wait(1)
+
+      const u2Fiber = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          messageID: u2ID,
+          agent: "build",
+          model: ref,
+          parts: [{ type: "text", text: "U2" }],
+        })
+        .pipe(Effect.forkChild)
+      const u3Fiber = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          messageID: u3ID,
+          agent: "build",
+          model: ref,
+          parts: [{ type: "text", text: "U3" }],
+        })
+        .pipe(Effect.forkChild)
+
+      yield* pollWithTimeout(
+        Effect.gen(function* () {
+          const msgs = yield* sessions.messages({ sessionID: chat.id })
+          const hasU2 = msgs.some((m) => m.info.role === "user" && m.info.id === u2ID)
+          const hasU3 = msgs.some((m) => m.info.role === "user" && m.info.id === u3ID)
+          return hasU2 && hasU3 ? true : undefined
+        }),
+        "U2 and U3 user messages did not persist before gate release",
+      )
+
+      yield* Deferred.succeed(toolResultGate, void 0)
+
+      const [eu1, eu2, eu3] = yield* Effect.all([Fiber.await(u1Fiber), Fiber.await(u2Fiber), Fiber.await(u3Fiber)])
+      expect(Exit.isSuccess(eu1)).toBe(true)
+      expect(Exit.isSuccess(eu2)).toBe(true)
+      expect(Exit.isSuccess(eu3)).toBe(true)
+
+      const msgs = yield* sessions.messages({ sessionID: chat.id })
+      const assistants = msgs.filter(
+        (msg): msg is MessageV2.WithParts & { info: MessageV2.Assistant } => msg.info.role === "assistant",
+      )
+      const u1Assistants = assistants.filter((a) => a.info.parentID === u1ID)
+      const u2Assistants = assistants.filter((a) => a.info.parentID === u2ID)
+      const u3Assistants = assistants.filter((a) => a.info.parentID === u3ID)
+
+      expect(u1Assistants.length).toBe(2)
+      expect(u2Assistants.length).toBe(1)
+      expect(u3Assistants.length).toBe(1)
+      expect(u2Assistants[0].parts.some((part) => part.type === "text" && part.text === "U2 response")).toBe(true)
+      expect(u3Assistants[0].parts.some((part) => part.type === "text" && part.text === "U3 response")).toBe(true)
+
+      const inputs = yield* llm.inputs
+      const u2Input = inputs.find((input) => {
+        const body = JSON.stringify(input)
+        return body.includes("U2") && !body.includes("U2 response")
+      })
+      expect(JSON.stringify(u2Input)).not.toContain("U3")
     }),
   3_000,
 )
