@@ -1,4 +1,5 @@
 import { Provider } from "@/provider/provider"
+import { ProviderConcurrency } from "@/provider/concurrency"
 import * as Log from "@opencode-ai/core/util/log"
 import { Context, Effect, Layer, Record } from "effect"
 import * as Stream from "effect/Stream"
@@ -71,6 +72,7 @@ const live: Layer.Layer<
   | Permission.Service
   | LLMClientService
   | RuntimeFlags.Service
+  | ProviderConcurrency.Service
 > = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -81,6 +83,7 @@ const live: Layer.Layer<
     const perm = yield* Permission.Service
     const llmClient = yield* LLMClient.Service
     const flags = yield* RuntimeFlags.Service
+    const providerConcurrency = yield* ProviderConcurrency.Service
 
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
       const l = log
@@ -477,6 +480,15 @@ const live: Layer.Layer<
               (ctrl) => Effect.sync(() => ctrl.abort()),
             )
 
+            const item = yield* provider.getProvider(input.model.providerID)
+            yield* providerConcurrency.acquire({
+              providerID: input.model.providerID,
+              modelID: input.model.id,
+              providerMaxConcurrency: item.options?.maxConcurrency,
+              modelMaxConcurrency: input.model.maxConcurrency,
+              concurrencyCost: input.model.concurrencyCost,
+            })
+
             const result = yield* run({ ...input, abort: ctrl.signal })
 
             if (result.type === "native") return result.stream
@@ -496,7 +508,7 @@ const live: Layer.Layer<
   }),
 )
 
-export const layer = live.pipe(Layer.provide(Permission.defaultLayer))
+export const layer = live.pipe(Layer.provide(Permission.defaultLayer), Layer.provide(ProviderConcurrency.defaultLayer))
 
 export const defaultLayer = Layer.suspend(() =>
   layer.pipe(

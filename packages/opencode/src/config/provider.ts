@@ -66,6 +66,14 @@ export const Model = Schema.Struct({
       ),
     ).annotate({ description: "Variant-specific configuration" }),
   ),
+  maxConcurrency: Schema.optional(PositiveInt).annotate({
+    description:
+      "Maximum number of concurrent requests for this specific model. When set, uses an independent semaphore and overrides the provider-level maxConcurrency for this model.",
+  }),
+  concurrencyCost: Schema.optional(PositiveInt).annotate({
+    description:
+      "Number of concurrency permits this model consumes per request against the provider-level maxConcurrency budget. Defaults to 1. Useful for providers like Featherless where larger models cost more units.",
+  }),
 })
 
 export const Info = Schema.Struct({
@@ -99,6 +107,10 @@ export const Info = Schema.Struct({
         chunkTimeout: Schema.optional(PositiveInt).annotate({
           description:
             "Timeout in milliseconds between streamed SSE chunks for this provider. If no chunk arrives within this window, the request is aborted.",
+        }),
+        maxConcurrency: Schema.optional(PositiveInt).annotate({
+          description:
+            "Maximum number of concurrent requests to this provider. Set to 1 to force sequential requests. Omit to disable the limit.",
         }),
       }),
       [Schema.Record(Schema.String, Schema.Any)],
