@@ -1724,3 +1724,175 @@ it.effect("opencode loader keeps paid models when auth exists", () =>
     expect(keyedCount).toBeGreaterThan(0)
   }).pipe(provideMultiInstance),
 )
+
+it.instance(
+  "Google Vertex Anthropic: honours project/location from config options",
+  Effect.gen(function* () {
+    const providers = yield* list
+    const va = providers[ProviderID.make("google-vertex-anthropic")]
+    expect(va).toBeDefined()
+    expect(va.options.project).toBe("config-project")
+    expect(va.options.location).toBe("europe-west1")
+  }),
+  {
+    config: {
+      provider: {
+        "google-vertex-anthropic": {
+          options: { project: "config-project", location: "europe-west1" },
+        },
+      },
+    },
+  },
+)
+
+it.instance(
+  "Bedrock: aliased entry receives cross-region small-model selection",
+  Effect.gen(function* () {
+    yield* set("AWS_ACCESS_KEY_ID", "test")
+    yield* set("AWS_SECRET_ACCESS_KEY", "test")
+    const small = yield* Provider.use.getSmallModel(ProviderID.make("bedrock-eu"))
+    expect(small).toBeDefined()
+    expect(small!.id.startsWith("eu.")).toBe(true)
+  }),
+  {
+    config: {
+      provider: {
+        "bedrock-eu": {
+          name: "Bedrock EU",
+          npm: "@ai-sdk/amazon-bedrock",
+          models: {
+            "us.anthropic.claude-haiku-4-5-20251022-v1:0": { name: "Claude Haiku 4.5 (US)" },
+            "eu.anthropic.claude-haiku-4-5-20251022-v1:0": { name: "Claude Haiku 4.5 (EU)" },
+          },
+          options: { region: "eu-west-1" },
+        },
+      },
+    },
+  },
+)
+
+it.instance(
+  "ambiguous npm: openai-compatible alias does not inherit canonical loader behaviour",
+  Effect.gen(function* () {
+    const providers = yield* list
+    const proxy = providers[ProviderID.make("my-llm-proxy")]
+    expect(proxy).toBeDefined()
+    // No canonical loader fires for the ambiguous-npm alias, so the user's
+    // own options are the only ones present (`apiKey` here). Specifically not
+    // the `apiKey: "public"` the opencode loader would inject.
+    expect(proxy.options.apiKey).toBe("proxy-key")
+    expect(proxy.options.apiKey).not.toBe("public")
+    expect(proxy.options.fetch).toBeUndefined()
+  }),
+  {
+    config: {
+      provider: {
+        "my-llm-proxy": {
+          name: "Generic Proxy",
+          npm: "@ai-sdk/openai-compatible",
+          api: "https://example.com/v1",
+          models: { small: { name: "Small" } },
+          options: { apiKey: "proxy-key" },
+        },
+      },
+    },
+  },
+)
+
+it.instance(
+  "ambiguous npm: azure-style alias does not inherit azure loader behaviour",
+  Effect.gen(function* () {
+    const providers = yield* list
+    const fork = providers[ProviderID.make("my-azure-fork")]
+    expect(fork).toBeDefined()
+    // `@ai-sdk/azure` matches both `azure` and `azure-cognitive-services`,
+    // so the resolver finds no unique base and falls through. The user's
+    // resourceName survives but the azure-cognitive-services baseURL does not.
+    expect(fork.options.apiKey).toBe("azure-key")
+    expect(fork.options.resourceName).toBe("custom-resource")
+    expect(fork.options.baseURL).toBeUndefined()
+  }),
+  {
+    config: {
+      provider: {
+        "my-azure-fork": {
+          name: "Custom Azure Fork",
+          npm: "@ai-sdk/azure",
+          api: "https://example.openai.azure.com/openai",
+          models: { "gpt-4o": { name: "GPT-4o" } },
+          options: { apiKey: "azure-key", resourceName: "custom-resource" },
+        },
+      },
+    },
+  },
+)
+
+it.instance("Google Vertex: canonical entry loaded from env still receives ADC fetch", () =>
+  Effect.gen(function* () {
+    yield* setProcessEnv("GOOGLE_CLOUD_PROJECT", "env-project")
+    yield* setProcessEnv("GOOGLE_VERTEX_LOCATION", "us-central1")
+    const providers = yield* list
+    const vertex = providers[ProviderID.make("google-vertex")]
+    expect(vertex).toBeDefined()
+    expect(vertex.options.project).toBe("env-project")
+    expect(vertex.options.location).toBe("us-central1")
+    expect(typeof vertex.options.fetch).toBe("function")
+  }),
+)
+
+it.instance(
+  "Google Vertex: canonical and aliased entries coexist with distinct options",
+  Effect.gen(function* () {
+    const providers = yield* list
+    const canonical = providers[ProviderID.make("google-vertex")]
+    const alias = providers[ProviderID.make("google-vertex-eu")]
+    expect(canonical).toBeDefined()
+    expect(alias).toBeDefined()
+    expect(canonical.options.location).toBe("europe-west4")
+    expect(alias.options.location).toBe("eu")
+    expect(canonical.options.project).toBe("test-canonical")
+    expect(alias.options.project).toBe("test-alias")
+    expect(typeof canonical.options.fetch).toBe("function")
+    expect(typeof alias.options.fetch).toBe("function")
+    expect(canonical.options.fetch).not.toBe(alias.options.fetch)
+  }),
+  {
+    config: {
+      provider: {
+        "google-vertex": {
+          options: { project: "test-canonical", location: "europe-west4" },
+        },
+        "google-vertex-eu": {
+          name: "Vertex EU",
+          npm: "@ai-sdk/google-vertex",
+          models: { "gemini-2.5-pro": { name: "Gemini 2.5 Pro", tool_call: true } },
+          options: { project: "test-alias", location: "eu" },
+        },
+      },
+    },
+  },
+)
+
+it.instance(
+  "Google Vertex: aliased entry inherits ADC fetch from canonical loader",
+  Effect.gen(function* () {
+    const providers = yield* list
+    const alias = providers[ProviderID.make("google-vertex-eu")]
+    expect(alias).toBeDefined()
+    expect(alias.options.project).toBe("test-project-eu")
+    expect(alias.options.location).toBe("eu")
+    expect(typeof alias.options.fetch).toBe("function")
+  }),
+  {
+    config: {
+      provider: {
+        "google-vertex-eu": {
+          name: "Vertex EU",
+          npm: "@ai-sdk/google-vertex",
+          models: { "gemini-2.5-pro": { name: "Gemini 2.5 Pro", tool_call: true } },
+          options: { project: "test-project-eu", location: "eu" },
+        },
+      },
+    },
+  },
+)
