@@ -351,6 +351,10 @@ export type SessionStatus =
   | {
       type: "busy"
     }
+  | {
+      type: "image_processing"
+      model: string
+    }
 
 export type Project = {
   id: string
@@ -1217,6 +1221,7 @@ export type Config = {
   enabled_providers?: Array<string>
   model?: string
   small_model?: string
+  image_model?: string
   default_agent?: string
   username?: string
   mode?: {
@@ -3148,6 +3153,7 @@ export type EventSessionNextToolFailed = {
       }
     }
   }
+
 }
 
 export type SessionNextRetryError = {

@@ -34,6 +34,7 @@ import { SyncProvider, useSync } from "@tui/context/sync"
 import { SyncProviderV2 } from "@tui/context/sync-v2"
 import { LocalProvider, useLocal } from "@tui/context/local"
 import { DialogModel } from "@tui/component/dialog-model"
+import { DialogImageModel } from "@tui/component/dialog-image-model"
 import { useConnected } from "@tui/component/use-connected"
 import { DialogMcp } from "@tui/component/dialog-mcp"
 import { DialogStatus } from "@tui/component/dialog-status"
@@ -518,6 +519,15 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
         hidden: true,
         run: () => {
           local.model.cycle(-1)
+        },
+      },
+      {
+        name: "image_model.list",
+        title: "Switch image model",
+        category: "Agent",
+        slashName: "image-models",
+        run: () => {
+          dialog.replace(() => <DialogImageModel />)
         },
       },
       {
