@@ -306,7 +306,7 @@ export class Agent implements ACPAgent {
                           toolCallId: part.callID,
                           status: "in_progress",
                           kind: toToolKind(part.tool),
-                          title: part.tool,
+                          title: (part.state.input as { description?: string })?.description || part.tool,
                           locations: toLocations(part.tool, part.state.input),
                           rawInput: part.state.input,
                         },
@@ -334,7 +334,7 @@ export class Agent implements ACPAgent {
                     toolCallId: part.callID,
                     status: "in_progress",
                     kind: toToolKind(part.tool),
-                    title: part.tool,
+                    title: (part.state.input as { description?: string })?.description || part.tool,
                     locations: toLocations(part.tool, part.state.input),
                     rawInput: part.state.input,
                     ...(content.length > 0 && { content }),
@@ -408,7 +408,7 @@ export class Agent implements ACPAgent {
                     toolCallId: part.callID,
                     status: "failed",
                     kind: toToolKind(part.tool),
-                    title: part.tool,
+                    title: (part.state.input as { description?: string })?.description || part.tool,
                     rawInput: part.state.input,
                     content: [
                       {
@@ -819,7 +819,7 @@ export class Agent implements ACPAgent {
                   toolCallId: part.callID,
                   status: "in_progress",
                   kind: toToolKind(part.tool),
-                  title: part.tool,
+                  title: (part.state.input as { description?: string })?.description || part.tool,
                   locations: toLocations(part.tool, part.state.input),
                   rawInput: part.state.input,
                   ...(runningContent.length > 0 && { content: runningContent }),
@@ -891,7 +891,7 @@ export class Agent implements ACPAgent {
                   toolCallId: part.callID,
                   status: "failed",
                   kind: toToolKind(part.tool),
-                  title: part.tool,
+                  title: (part.state.input as { description?: string })?.description || part.tool,
                   rawInput: part.state.input,
                   content: [
                     {
@@ -1053,7 +1053,7 @@ export class Agent implements ACPAgent {
         update: {
           sessionUpdate: "tool_call",
           toolCallId: part.callID,
-          title: part.tool,
+          title: (part.state.input as { description?: string })?.description || part.tool,
           kind: toToolKind(part.tool),
           status: "pending",
           locations: [],
