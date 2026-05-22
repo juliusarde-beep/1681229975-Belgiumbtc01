@@ -146,6 +146,7 @@ export type EventMessageUpdated = {
   type: "message.updated"
   properties: {
     info: Message
+    cursor?: string
   }
 }
 
@@ -2555,7 +2556,11 @@ export type SessionMessagesData = {
   }
   query?: {
     directory?: string
+    workspace?: string
     limit?: number
+    before?: string
+    after?: string
+    oldest?: boolean | "true" | "false"
   }
   url: "/session/{id}/message"
 }
@@ -2580,6 +2585,7 @@ export type SessionMessagesResponses = {
   200: Array<{
     info: Message
     parts: Array<Part>
+    cursor?: string
   }>
 }
 
@@ -2651,6 +2657,7 @@ export type SessionMessageData = {
   }
   query?: {
     directory?: string
+    workspace?: string
   }
   url: "/session/{id}/message/{messageID}"
 }
@@ -2675,6 +2682,7 @@ export type SessionMessageResponses = {
   200: {
     info: Message
     parts: Array<Part>
+    cursor?: string
   }
 }
 
