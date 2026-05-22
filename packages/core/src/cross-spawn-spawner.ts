@@ -273,6 +273,10 @@ export const make = Effect.gen(function* () {
       })
       proc.on("exit", (...args) => {
         exit = args
+        if (!end) {
+          end = true
+          Deferred.doneUnsafe(signal, Exit.succeed(args))
+        }
       })
       proc.on("close", (...args) => {
         if (end) return
@@ -393,7 +397,7 @@ export const make = Effect.gen(function* () {
               const escalated = command.options.forceKillAfter
                 ? Effect.timeoutOrElse(attempt, {
                     duration: command.options.forceKillAfter,
-                    orElse: () => send("SIGKILL").pipe(Effect.andThen(Deferred.await(signal)), Effect.asVoid),
+                    orElse: () => send("SIGKILL"),
                   })
                 : attempt
               return yield* Effect.ignore(escalated)
@@ -430,7 +434,7 @@ export const make = Effect.gen(function* () {
               if (!opts?.forceKillAfter) return attempt
               return Effect.timeoutOrElse(attempt, {
                 duration: opts.forceKillAfter,
-                orElse: () => send("SIGKILL").pipe(Effect.andThen(Deferred.await(signal)), Effect.asVoid),
+                orElse: () => send("SIGKILL"),
               })
             },
             unref: Effect.sync(() => {
