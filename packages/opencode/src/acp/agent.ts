@@ -205,12 +205,7 @@ export class Agent implements ACPAgent {
                 toolCall: {
                   toolCallId: permission.tool?.callID ?? permission.id,
                   status: "pending",
-                  title:
-                    typeof permission.metadata?.description === "string"
-                      ? permission.metadata.description
-                      : typeof permission.metadata?.command === "string"
-                        ? permission.metadata.command
-                        : permission.permission,
+                  title: toPermissionTitle(permission.permission, permission.metadata),
                   rawInput: permission.metadata,
                   kind: toToolKind(permission.permission),
                   locations: toLocations(permission.permission, permission.metadata),
@@ -1584,7 +1579,9 @@ function toLocations(toolName: string, input: Record<string, any>): { path: stri
     case "read":
     case "edit":
     case "write":
-      return input["filePath"] ? [{ path: input["filePath"] }] : []
+      return input["filePath"] || input["filepath"]
+        ? [{ path: input["filePath"] ?? input["filepath"] }]
+        : []
     case "glob":
     case "grep":
       return input["path"] ? [{ path: input["path"] }] : []
@@ -1597,6 +1594,21 @@ function toLocations(toolName: string, input: Record<string, any>): { path: stri
     default:
       return []
   }
+}
+
+function toPermissionTitle(permission: string, metadata: Record<string, unknown>): string {
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined)
+  return (
+    str(metadata.description) ??
+    str(metadata.command) ??
+    str(metadata.filepath) ??
+    str(metadata.filePath) ??
+    str(metadata.pattern) ??
+    str(metadata.url) ??
+    str(metadata.repository) ??
+    str(metadata.path) ??
+    permission
+  )
 }
 
 function completedToolContent(part: ToolPart, kind: ToolKind): ToolCallContent[] {
