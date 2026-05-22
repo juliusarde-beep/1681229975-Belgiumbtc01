@@ -22,6 +22,15 @@ function mapProviderAuthError<A, R>(self: Effect.Effect<A, ProviderAuth.Error, R
       if (error instanceof ProviderAuth.OauthCallbackFailed) {
         return new ProviderAuthApiError({ name: error._tag, data: {} })
       }
+      if (error instanceof ProviderAuth.OauthFollowupMissing) {
+        return new ProviderAuthApiError({ name: error._tag, data: { providerID: error.providerID } })
+      }
+      if (error instanceof ProviderAuth.OauthFollowupUnavailable) {
+        return new ProviderAuthApiError({ name: error._tag, data: { providerID: error.providerID } })
+      }
+      if (error instanceof ProviderAuth.OauthFollowupFailed) {
+        return new ProviderAuthApiError({ name: error._tag, data: { providerID: error.providerID } })
+      }
       if (error instanceof ProviderAuth.ValidationFailed) {
         return new ProviderAuthApiError({ name: error._tag, data: { field: error.field, message: error.message } })
       }
@@ -82,7 +91,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       const payload = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ProviderAuth.AuthorizeInput))(body).pipe(
         Effect.mapError(() => new ProviderAuthApiError({ name: "BadRequest", data: {} })),
       )
-      // Match legacy route behavior: when authorize() resolves without a
+      // Match the default route behavior: when authorize() resolves without a
       // result (e.g. no further redirect), serialize as JSON `null` instead
       // of an empty body so clients can `.json()` parse the response.
       const result = yield* authorize({ params: ctx.params, payload })
@@ -103,10 +112,35 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
       return true
     })
 
+    const followupAuthorize = Effect.fn("ProviderHttpApi.followupAuthorize")(function* (ctx: {
+      params: { providerID: ProviderID }
+    }) {
+      return yield* mapProviderAuthError(
+        svc.followupAuthorize({
+          providerID: ctx.params.providerID,
+        }),
+      )
+    })
+
+    const followupCallback = Effect.fn("ProviderHttpApi.followupCallback")(function* (ctx: {
+      params: { providerID: ProviderID }
+      payload: ProviderAuth.FollowupCallbackInput
+    }) {
+      yield* mapProviderAuthError(
+        svc.followupCallback({
+          providerID: ctx.params.providerID,
+          code: ctx.payload.code,
+        }),
+      )
+      return true
+    })
+
     return handlers
       .handle("list", list)
       .handle("auth", auth)
       .handleRaw("authorize", authorizeRaw)
       .handle("callback", callback)
+      .handle("followupAuthorize", followupAuthorize)
+      .handle("followupCallback", followupCallback)
   }),
 )

@@ -70,6 +70,7 @@ const QueryParameterSchemas: Record<string, OpenApiSchema> = {
   "GET /api/session start": { type: "number" },
   "GET /api/session roots": QueryBooleanOpenApi,
   "GET /api/session/{sessionID}/message limit": { type: "number" },
+  "GET /usage refresh": { type: "boolean" },
 }
 
 const LegacyComponentDescriptions: Record<string, string> = {
@@ -266,6 +267,7 @@ function applyLegacySchemaOverrides(spec: OpenApiSpec) {
   }
   if (schemas.GlobalSession?.properties?.project)
     schemas.GlobalSession.properties.project = nullable(schemas.GlobalSession.properties.project)
+  applyUsageSchemaNullability(schemas)
   const providerOptions = schemas.ProviderConfig?.properties?.options
   if (providerOptions) providerOptions.additionalProperties = {}
   const model = schemas.ProviderConfig?.properties?.models?.additionalProperties
@@ -273,6 +275,32 @@ function applyLegacySchemaOverrides(spec: OpenApiSpec) {
   if (variants && typeof variants === "object") variants.additionalProperties = {}
   const syncInfo = schemas.SyncEventSessionUpdated?.properties?.data?.properties?.info
   if (syncInfo?.properties) makePropertiesNullable(syncInfo.properties)
+}
+
+function applyUsageSchemaNullability(schemas: Record<string, OpenApiSchema>) {
+  const snapshot = schemas.UsageEntry?.properties?.snapshot
+  if (snapshot) makeUsageSnapshotNullable(snapshot)
+}
+
+function makeUsageSnapshotNullable(schema: OpenApiSchema) {
+  const properties = schema.properties
+  if (!properties) return
+  for (const key of ["primary", "secondary", "tertiary"] as const) {
+    const window = properties[key]
+    if (!window) continue
+    if (window.properties?.windowMinutes) window.properties.windowMinutes = nullable(window.properties.windowMinutes)
+    if (window.properties?.resetsAt) window.properties.resetsAt = nullable(window.properties.resetsAt)
+    properties[key] = nullable(window)
+  }
+  const credits = properties.credits
+  if (credits) {
+    if (credits.properties?.balance) credits.properties.balance = nullable(credits.properties.balance)
+    if (credits.properties?.total) credits.properties.total = nullable(credits.properties.total)
+    if (credits.properties?.used) credits.properties.used = nullable(credits.properties.used)
+    if (credits.properties?.remaining) credits.properties.remaining = nullable(credits.properties.remaining)
+    properties.credits = nullable(credits)
+  }
+  if (properties.planType) properties.planType = nullable(properties.planType)
 }
 
 function normalizeComponentDescriptions(spec: OpenApiSpec) {
@@ -372,6 +400,10 @@ function referencesComponent(input: unknown, name: string): boolean {
 function normalizeLegacyOperation(operation: OpenApiOperation, path: string, method: string) {
   if (path === "/experimental/console/switch" && method === "post") delete operation.responses?.["400"]
   if (path === "/pty/{ptyID}" && method === "put") delete operation.responses?.["404"]
+  if (path === "/provider/{providerID}/oauth/authorize" && method === "post") {
+    const response = operation.responses?.["200"]?.content?.["application/json"]
+    if (response?.schema) response.schema = nullable(response.schema)
+  }
   if ((path !== "/session/{sessionID}/message" && path !== "/session/{sessionID}/command") || method !== "post") return
   const response = operation.responses?.["200"]?.content?.["application/json"]
   if (!response) return

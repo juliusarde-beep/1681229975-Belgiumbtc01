@@ -208,6 +208,25 @@ const scenarios: Scenario[] = [
       body: { method: "bad" },
     }))
     .status(400),
+  http.protected
+    .post("/provider/{providerID}/oauth/followup/authorize", "provider.oauth.followup.authorize")
+    .at((ctx) => ({
+      path: route("/provider/{providerID}/oauth/followup/authorize", { providerID: "httpapi" }),
+      headers: ctx.headers(),
+    }))
+    .status(400),
+  http.protected
+    .post("/provider/{providerID}/oauth/followup/callback", "provider.oauth.followup.callback")
+    .at((ctx) => ({
+      path: route("/provider/{providerID}/oauth/followup/callback", { providerID: "httpapi" }),
+      headers: ctx.headers(),
+      body: {},
+    }))
+    .status(400),
+  http.protected.get("/usage", "usage.get").json(200, (body) => {
+    object(body)
+    array(body.entries)
+  }),
   http.protected.get("/permission", "permission.list").json(200, array),
   http.protected
     .post("/permission/{requestID}/reply", "permission.reply.invalid")

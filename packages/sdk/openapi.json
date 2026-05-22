@@ -4802,19 +4802,26 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProviderAuthAuthorization"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProviderAuthAuthorization"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "ProviderAuthError | InvalidRequestError",
+            "description": "ProviderAuthApiError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/ProviderAuthError1"
+                      "$ref": "#/components/schemas/ProviderAuthApiError"
                     },
                     {
                       "$ref": "#/components/schemas/InvalidRequestError"
@@ -4901,13 +4908,13 @@
             }
           },
           "400": {
-            "description": "ProviderAuthError | InvalidRequestError",
+            "description": "ProviderAuthApiError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/ProviderAuthError1"
+                      "$ref": "#/components/schemas/ProviderAuthApiError"
                     },
                     {
                       "$ref": "#/components/schemas/InvalidRequestError"
@@ -4944,6 +4951,160 @@
           {
             "lang": "js",
             "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.provider.oauth.callback({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/provider/{providerID}/oauth/followup/authorize": {
+      "post": {
+        "tags": ["provider"],
+        "operationId": "provider.oauth.followup.authorize",
+        "parameters": [
+          {
+            "name": "providerID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Follow-up authorization URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderAuthFollowupAuthorization"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ProviderAuthApiError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProviderAuthApiError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Start an optional follow-up OAuth step after a successful main OAuth login.",
+        "summary": "Start OAuth follow-up authorization",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.provider.oauth.followup.authorize({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/provider/{providerID}/oauth/followup/callback": {
+      "post": {
+        "tags": ["provider"],
+        "operationId": "provider.oauth.followup.callback",
+        "parameters": [
+          {
+            "name": "providerID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OAuth follow-up callback processed successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean",
+                  "description": "OAuth follow-up callback processed successfully"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ProviderAuthApiError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProviderAuthApiError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Handle the callback from an optional follow-up OAuth step and merge credentials.",
+        "summary": "Handle OAuth follow-up callback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.provider.oauth.followup.callback({\n  ...\n})"
           }
         ]
       }
@@ -9831,6 +9992,85 @@
         ]
       }
     },
+    "/usage": {
+      "get": {
+        "tags": ["usage"],
+        "operationId": "usage.get",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "required": false
+          },
+          {
+            "name": "showUsageValueMode",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["used", "remaining"]
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usage response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Fetch usage limits for authenticated providers.",
+        "summary": "Get usage",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@opencode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.usage.get({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/experimental/workspace/adapter": {
       "get": {
         "tags": ["workspace"],
@@ -10733,6 +10973,9 @@
             "type": "string"
           },
           "access": {
+            "type": "string"
+          },
+          "usage": {
             "type": "string"
           },
           "expires": {
@@ -15523,12 +15766,22 @@
           },
           "instructions": {
             "type": "string"
+          },
+          "followup": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
           }
         },
         "required": ["url", "method", "instructions"],
         "additionalProperties": false
       },
-      "ProviderAuthError1": {
+      "ProviderAuthApiError": {
         "type": "object",
         "properties": {
           "name": {
@@ -15538,6 +15791,9 @@
               "ProviderAuthOauthMissing",
               "ProviderAuthOauthCodeMissing",
               "ProviderAuthOauthCallbackFailed",
+              "ProviderAuthOauthFollowupMissing",
+              "ProviderAuthOauthFollowupUnavailable",
+              "ProviderAuthOauthFollowupFailed",
               "ProviderAuthValidationFailed"
             ]
           },
@@ -15561,6 +15817,23 @@
           }
         },
         "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "ProviderAuthFollowupAuthorization": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string",
+            "enum": ["auto", "code"]
+          },
+          "instructions": {
+            "type": "string"
+          }
+        },
+        "required": ["url", "method", "instructions"],
         "additionalProperties": false
       },
       "TextPartInput": {
@@ -15991,6 +16264,264 @@
           }
         },
         "required": ["type", "properties"],
+        "additionalProperties": false
+      },
+      "UsageEntry": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "object",
+            "properties": {
+              "primary": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "usedPercent": {
+                        "type": "number"
+                      },
+                      "windowMinutes": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "resetsAt": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["usedPercent", "windowMinutes", "resetsAt"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "secondary": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "usedPercent": {
+                        "type": "number"
+                      },
+                      "windowMinutes": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "resetsAt": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["usedPercent", "windowMinutes", "resetsAt"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tertiary": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "usedPercent": {
+                        "type": "number"
+                      },
+                      "windowMinutes": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "resetsAt": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["usedPercent", "windowMinutes", "resetsAt"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "credits": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "hasCredits": {
+                        "type": "boolean"
+                      },
+                      "unlimited": {
+                        "type": "boolean"
+                      },
+                      "balance": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "total": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "used": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "remaining": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["hasCredits", "unlimited", "balance"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "planType": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "guest",
+                      "free",
+                      "go",
+                      "plus",
+                      "pro",
+                      "free_workspace",
+                      "team",
+                      "business",
+                      "education",
+                      "quorum",
+                      "k12",
+                      "enterprise",
+                      "edu"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "updatedAt": {
+                "type": "number"
+              }
+            },
+            "required": ["primary", "secondary", "tertiary", "credits", "planType", "updatedAt"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["provider", "displayName", "snapshot"],
+        "additionalProperties": false
+      },
+      "UsageError": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["provider", "message"],
+        "additionalProperties": false
+      },
+      "UsageResponse": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageEntry"
+            }
+          },
+          "error": {
+            "type": "string"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageError"
+            }
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["used", "remaining"]
+          }
+        },
+        "required": ["entries"],
         "additionalProperties": false
       },
       "Workspace": {
@@ -22033,6 +22564,10 @@
     {
       "name": "tui",
       "description": "Experimental HttpApi TUI routes."
+    },
+    {
+      "name": "usage",
+      "description": "Experimental HttpApi usage routes."
     },
     {
       "name": "workspace",
