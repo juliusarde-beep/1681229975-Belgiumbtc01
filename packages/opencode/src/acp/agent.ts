@@ -147,11 +147,6 @@ export class Agent implements ACPAgent {
   private shellSnapshots = new Map<string, string>()
   private toolStarts = new Set<string>()
   private permissionQueues = new Map<string, Promise<void>>()
-  private permissionOptions: PermissionOption[] = [
-    { optionId: "once", kind: "allow_once", name: "Allow once" },
-    { optionId: "always", kind: "allow_always", name: "Always allow" },
-    { optionId: "reject", kind: "reject_once", name: "Reject" },
-  ]
 
   constructor(connection: AgentSideConnection, config: ACPConfig) {
     this.connection = connection
@@ -210,7 +205,7 @@ export class Agent implements ACPAgent {
                   kind: toToolKind(permission.permission),
                   locations: toLocations(permission.permission, permission.metadata),
                 },
-                options: this.permissionOptions,
+                options: toPermissionOptions(permission.always),
               })
               .catch(async (error) => {
                 log.error("failed to request permission from ACP", {
@@ -1594,6 +1589,18 @@ function toLocations(toolName: string, input: Record<string, any>): { path: stri
     default:
       return []
   }
+}
+
+function toPermissionOptions(always: string[] | undefined): PermissionOption[] {
+  const alwaysName =
+    always && always.length > 0
+      ? `Always allow: ${always.join(", ")}`
+      : "Always allow"
+  return [
+    { optionId: "once", kind: "allow_once", name: "Allow once" },
+    { optionId: "always", kind: "allow_always", name: alwaysName },
+    { optionId: "reject", kind: "reject_once", name: "Reject" },
+  ]
 }
 
 function toPermissionTitle(permission: string, metadata: Record<string, unknown>): string {
