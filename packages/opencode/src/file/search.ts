@@ -111,7 +111,7 @@ function fffGlobbedQuery(query: string, glob?: string | string[]) {
       resolvedGlob = glob
     }
 
-    return `${glob} ${query}`
+    return `${resolvedGlob} ${query}`
   }
 
   return query ?? glob
