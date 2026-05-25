@@ -3,7 +3,6 @@ import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Glob } from "@opencode-ai/core/util/glob"
 import { Clock, Context, Deferred, Effect, Layer, Option } from "effect"
 import * as Stream from "effect/Stream"
-import z from "zod"
 import * as InstanceState from "@/effect/instance-state"
 import { makeRuntime } from "@/effect/run-service"
 import { Global } from "@opencode-ai/core/global"
@@ -13,26 +12,6 @@ import { Ripgrep } from "./ripgrep"
 
 const log = Log.create({ service: "file.search" })
 const root = path.join(Global.Path.cache, "fff")
-
-export const Match = z.object({
-  path: z.object({
-    text: z.string(),
-  }),
-  lines: z.object({
-    text: z.string(),
-  }),
-  line_number: z.number(),
-  absolute_offset: z.number(),
-  submatches: z.array(
-    z.object({
-      match: z.object({
-        text: z.string(),
-      }),
-      start: z.number(),
-      end: z.number(),
-    }),
-  ),
-})
 
 export type Item = Ripgrep.Item
 
