@@ -431,7 +431,7 @@
         "@clack/prompts": "1.0.0-alpha.1",
         "@effect/opentelemetry": "catalog:",
         "@effect/platform-node": "catalog:",
-        "@ff-labs/fff-bun": "0.8.1",
+        "@ff-labs/fff-bun": "0.8.4",
         "@gitlab/opencode-gitlab-auth": "1.3.3",
         "@lydell/node-pty": "catalog:",
         "@modelcontextprotocol/sdk": "1.27.1",
@@ -1282,7 +1282,7 @@
 
     "@ff-labs/fff-bin-win32-x64": ["@ff-labs/fff-bin-win32-x64@0.8.1", "", { "os": "win32", "cpu": "x64" }, "sha512-EpOqbNNya9GmOEDG1TVXPjQg2WXTDK1r5bi7uGoFx2mXhDMCyJv5XVmuj2roovTkFKf1VPzK7YmJPAJxgyQv6g=="],
 
-    "@ff-labs/fff-bun": ["@ff-labs/fff-bun@0.8.1", "", { "optionalDependencies": { "@ff-labs/fff-bin-darwin-arm64": "0.8.1", "@ff-labs/fff-bin-darwin-x64": "0.8.1", "@ff-labs/fff-bin-linux-arm64-gnu": "0.8.1", "@ff-labs/fff-bin-linux-arm64-musl": "0.8.1", "@ff-labs/fff-bin-linux-x64-gnu": "0.8.1", "@ff-labs/fff-bin-linux-x64-musl": "0.8.1", "@ff-labs/fff-bin-win32-arm64": "0.8.1", "@ff-labs/fff-bin-win32-x64": "0.8.1" }, "peerDependencies": { "bun": ">=1.0.0" }, "os": [ "linux", "win32", "darwin", ], "cpu": [ "x64", "arm64", ], "bin": { "fff-demo": "examples/search.ts", "fff-grep": "examples/grep.ts" } }, "sha512-GbGdl1LaeYSfLZSnWIZYn/wqfGFs+XUnxutByJ4ZZ4ZEmw85bwMzTVukRIlujZHxeCIbhFT4OMlp8btp8Jcogg=="],
+    "@ff-labs/fff-bun": ["@ff-labs/fff-bun@0.8.4", "", { "optionalDependencies": { "@ff-labs/fff-bin-darwin-arm64": "0.8.4", "@ff-labs/fff-bin-darwin-x64": "0.8.4", "@ff-labs/fff-bin-linux-arm64-gnu": "0.8.4", "@ff-labs/fff-bin-linux-arm64-musl": "0.8.4", "@ff-labs/fff-bin-linux-x64-gnu": "0.8.4", "@ff-labs/fff-bin-linux-x64-musl": "0.8.4", "@ff-labs/fff-bin-win32-arm64": "0.8.4", "@ff-labs/fff-bin-win32-x64": "0.8.4" }, "peerDependencies": { "bun": ">=1.0.0" }, "os": [ "linux", "win32", "darwin", ], "cpu": [ "x64", "arm64", ], "bin": { "fff-demo": "examples/search.ts", "fff-grep": "examples/grep.ts" } }, "sha512-Vzoz5gCusrXHlSurft6fcADnL//hlJdVVdAseiHpMJA1vd6Kt6C/I2tIcR9BlHOv9eMt2QBGM68g1kDPSboadQ=="],
 
     "@floating-ui/core": ["@floating-ui/core@1.7.5", "", { "dependencies": { "@floating-ui/utils": "^0.2.11" } }, "sha512-1Ih4WTWyw0+lKyFMcBHGbb5U5FtuHJuujoyyr5zTaWS5EYMeT6Jb2AuDeftsCsEuchO+mM2ij5+q9crhydzLhQ=="],
 
