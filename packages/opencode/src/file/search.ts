@@ -109,13 +109,7 @@ function include(pattern: string) {
 // fff supports glob narrowing for any search out of the box
 function fffGlobbedQuery(query: string, glob?: string | string[]) {
   if (query && glob) {
-    let resolvedGlob = ""
-    if (Array.isArray(glob)) {
-      resolvedGlob = glob.join(" ")
-    } else {
-      resolvedGlob = glob
-    }
-
+    const resolvedGlob = Array.isArray(glob) ? glob.join(" ") : glob
     return `${resolvedGlob} ${query}`
   }
 
