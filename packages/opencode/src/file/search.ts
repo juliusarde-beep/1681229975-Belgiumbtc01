@@ -85,6 +85,13 @@ function key(dir: string) {
   return Buffer.from(dir).toString("base64url")
 }
 
+function fffSync<A>(action: string, run: () => A) {
+  return Effect.try({
+    try: run,
+    catch: (cause) => new Error(`fff ${action} failed`, { cause }),
+  })
+}
+
 function normalize(text: string) {
   return text.replaceAll("\\", "/")
 }
@@ -179,8 +186,8 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
             recent: [] as Query[],
           }
           yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              for (const pick of next.pick.values()) pick.destroy()
+            Effect.forEach(next.pick.values(), (pick) => fffSync("destroy picker", () => pick.destroy()).pipe(Effect.ignore), {
+              discard: true,
             }),
           )
           return next
@@ -199,7 +206,13 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
     })
 
     const picker = Effect.fn("Search.picker")(function* (cwd: string) {
-      if (!Fff.available()) return undefined
+      const available = yield* fffSync("check availability", () => Fff.available()).pipe(
+        Effect.catch((error) => {
+          log.warn("fff availability check failed", { error })
+          return Effect.succeed(false)
+        }),
+      )
+      if (!available) return undefined
 
       const dir = AppFileSystem.resolve(cwd)
       const current = yield* InstanceState.get(state)
@@ -214,7 +227,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
       return yield* Effect.gen(function* () {
         yield* fs.ensureDir(root)
         const id = key(dir)
-        const made = yield* Effect.sync(() =>
+        const made = yield* fffSync("create picker", () =>
           Fff.create({
             basePath: dir,
             frecencyDbPath: path.join(root, `${id}.frecency.mdb`),
@@ -234,7 +247,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
         const ready = yield* Effect.gen(function* () {
           const start = yield* Clock.currentTimeMillis
           while (true) {
-            if (!pick.isScanning()) return true
+            if (!(yield* fffSync("check scan status", () => pick.isScanning()))) return true
             const now = yield* Clock.currentTimeMillis
             if (now - start >= 5_000) return false
             yield* Effect.sleep("25 millis")
@@ -242,14 +255,14 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
         })
 
         if (!ready) {
-          pick.destroy()
+          yield* fffSync("destroy picker", () => pick.destroy()).pipe(Effect.ignore)
           const err = new Error("fff scan timed out")
           log.warn("fff scan timed out", { dir })
           yield* Deferred.fail(gate, err)
           return yield* Effect.fail(err)
         }
 
-        const git = yield* Effect.sync(() => pick.refreshGitStatus())
+        const git = yield* fffSync("refresh git status", () => pick.refreshGitStatus())
         if (!git.ok) log.warn("fff git refresh failed", { dir, error: git.error })
 
         current.pick.set(dir, pick)
@@ -276,7 +289,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
       if (!pick) return undefined
 
       const dir = AppFileSystem.resolve(input.cwd)
-      const out = yield* Effect.sync(() =>
+      const out = yield* fffSync("file search", () =>
         pick.fileSearch(query, {
           pageIndex: 0,
           currentFile: input.current, // supports both relative and absolute (relative preferred)
@@ -317,7 +330,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
       const dir = AppFileSystem.resolve(input.cwd)
       const limit = input.limit ?? 100
 
-      const out = yield* Effect.sync(() =>
+      const out = yield* fffSync("grep", () =>
         pick.grep(fffGlobbedQuery(input.pattern, input.glob), {
           mode: "regex",
           pageSize: limit,
@@ -356,7 +369,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
       const pick = yield* picker(dir).pipe(Effect.catch(() => Effect.succeed<Fff.Picker | undefined>(undefined)))
 
       if (pick) {
-        const out = yield* Effect.sync(() =>
+        const out = yield* fffSync("glob file search", () =>
           pick.fileSearch(include(input.pattern), {
             pageIndex: 0,
             pageSize: Math.max(limit * 4, 200),
@@ -434,7 +447,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
       const pick = current.pick.get(row.dir)
       if (!pick) return
 
-      const out = yield* Effect.sync(() => pick.trackQuery(row.text, file))
+      const out = yield* fffSync("track query", () => pick.trackQuery(row.text, file))
       if (!out.ok) log.warn("fff track query failed", { dir: row.dir, query: row.text, file, error: out.error })
     })
 
