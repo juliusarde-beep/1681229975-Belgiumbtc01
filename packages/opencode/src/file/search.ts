@@ -89,6 +89,23 @@ function normalize(text: string) {
   return text.replaceAll("\\", "/")
 }
 
+function blocked(rel: string) {
+  return normalize(rel).split("/").includes(".git")
+}
+
+function basename(file: string) {
+  return normalize(file).split("/").at(-1) ?? file
+}
+
+function allow(glob: string[] | undefined, rel: string, file: string) {
+  if (!glob?.length) return true
+  const include = glob.filter((item) => !item.startsWith("!"))
+  const exclude = glob.filter((item) => item.startsWith("!")).map((item) => item.slice(1))
+  if (include.length > 0 && !include.some((item) => Glob.match(item, rel) || Glob.match(item, file))) return false
+  if (exclude.some((item) => Glob.match(item, rel) || Glob.match(item, file))) return false
+  return true
+}
+
 function include(pattern: string) {
   const value = pattern.trim().replaceAll("\\", "/")
   if (!value) return "*"
@@ -307,7 +324,9 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
         return yield* rip(input)
       }
 
-      const rows: Item[] = out.value.items.map(item)
+      const rows: Item[] = out.value.items
+        .filter((hit) => allow(input.glob, normalize(hit.relativePath), normalize(hit.fileName)))
+        .map(item)
       const regexFallbackError = out.value.regexFallbackError
 
       if (!rows.length && input.glob?.length) return yield* rip(input)
@@ -340,7 +359,14 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
         )
 
         if (out.ok) {
-          const rows: string[] = out.value.items.map((item) => item.relativePath)
+          const rows: string[] = Array.from(
+            new Set(
+              out.value.items
+                .map((item) => normalize(item.relativePath))
+                .filter((file) => !blocked(file))
+                .filter((file) => Glob.match(input.pattern, file) || Glob.match(input.pattern, basename(file))),
+            ),
+          )
 
           if (rows.length > 0) {
             const current = yield* InstanceState.get(state)

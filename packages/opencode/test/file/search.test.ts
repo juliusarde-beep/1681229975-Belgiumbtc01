@@ -87,6 +87,37 @@ describe("file.search", () => {
     ),
   )
 
+  it.live("post-filters fff grep include matches", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        expect(Fff.available()).toBe(true)
+        yield* Effect.promise(() => Bun.write(path.join(dir, "src", "match.ts"), "needle\n"))
+        yield* Effect.promise(() => Bun.write(path.join(dir, "src", "match.txt"), "needle\n"))
+
+        const search = yield* Search.Service
+        const result = yield* search.search({ cwd: dir, pattern: "needle", glob: ["*.ts"], limit: 10 })
+
+        expect(result.engine).toBe("fff")
+        expect(result.items.map((item) => item.path.text)).toEqual(["src/match.ts"])
+      }),
+    ),
+  )
+
+  it.live("post-filters fff glob matches", () =>
+    provideTmpdirInstance((dir) =>
+      Effect.gen(function* () {
+        expect(Fff.available()).toBe(true)
+        yield* Effect.promise(() => Bun.write(path.join(dir, "src", "match.ts"), "export const value = 1\n"))
+        yield* Effect.promise(() => Bun.write(path.join(dir, "src", "match.txt"), "hello\n"))
+
+        const search = yield* Search.Service
+        const result = yield* search.glob({ cwd: dir, pattern: "**/*.ts", limit: 10 })
+
+        expect(result.files).toEqual([path.join(dir, "src", "match.ts")])
+      }),
+    ),
+  )
+
   it.live("records query history when a searched file is opened", () =>
     provideTmpdirInstance((dir) =>
       Effect.gen(function* () {
