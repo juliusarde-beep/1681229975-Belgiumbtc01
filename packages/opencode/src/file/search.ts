@@ -2,6 +2,7 @@ import path from "path"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Glob } from "@opencode-ai/core/util/glob"
 import { Clock, Context, Deferred, Effect, Layer, Option } from "effect"
+import type { PlatformError } from "effect/PlatformError"
 import * as Stream from "effect/Stream"
 import * as InstanceState from "@/effect/instance-state"
 import { makeRuntime } from "@/effect/run-service"
@@ -14,6 +15,7 @@ const log = Log.create({ service: "file.search" })
 const root = path.join(Global.Path.cache, "fff")
 
 export type Item = Ripgrep.Item
+export type SearchError = PlatformError | globalThis.Error
 
 export interface Result {
   readonly items: Item[]
@@ -52,10 +54,10 @@ interface State {
 export interface Interface {
   readonly files: Ripgrep.Interface["files"]
   readonly tree: Ripgrep.Interface["tree"]
-  readonly search: (input: Ripgrep.SearchInput) => Effect.Effect<Result, unknown>
-  readonly file: (input: FileInput) => Effect.Effect<string[] | undefined, unknown>
-  readonly glob: (input: GlobInput) => Effect.Effect<{ files: string[]; truncated: boolean }, unknown>
-  readonly open: (input: { cwd?: string; file: string }) => Effect.Effect<void, unknown>
+  readonly search: (input: Ripgrep.SearchInput) => Effect.Effect<Result, SearchError>
+  readonly file: (input: FileInput) => Effect.Effect<string[] | undefined, SearchError>
+  readonly glob: (input: GlobInput) => Effect.Effect<{ files: string[]; truncated: boolean }, SearchError>
+  readonly open: (input: { cwd?: string; file: string }) => Effect.Effect<void, SearchError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Search") {}
@@ -274,7 +276,13 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
           currentFile: input.current, // supports both relative and absolute (relative preferred)
           pageSize: Math.max(input.limit ?? 100, 100),
         }),
+      ).pipe(
+        Effect.catch((error) => {
+          log.warn("fff file search failed", { dir, query, error })
+          return Effect.succeed<Fff.Result<Fff.Search> | undefined>(undefined)
+        }),
       )
+      if (!out) return undefined
       if (!out.ok) {
         log.warn("fff file search failed", { dir, query, error: out.error })
         return undefined
@@ -315,7 +323,13 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
           pageSize: limit,
           timeBudgetMs: 1_500,
         }),
+      ).pipe(
+        Effect.catch((error) => {
+          log.warn("fff grep failed", { dir, pattern: input.pattern, error })
+          return Effect.succeed<Fff.Result<Fff.Grep> | undefined>(undefined)
+        }),
       )
+      if (!out) return yield* rip(input)
       if (!out.ok) {
         log.warn("fff grep failed", { dir, pattern: input.pattern, error: out.error })
         return yield* rip(input)
@@ -353,9 +367,14 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
             pageIndex: 0,
             pageSize: Math.max(limit * 4, 200),
           }),
+        ).pipe(
+          Effect.catch((error) => {
+            log.warn("fff glob failed", { dir, pattern: input.pattern, error })
+            return Effect.succeed<Fff.Result<Fff.Search> | undefined>(undefined)
+          }),
         )
 
-        if (out.ok) {
+        if (out?.ok) {
           const rows: string[] = Array.from(
             new Set(
               out.value.items
@@ -379,7 +398,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
               truncated: rows.length > limit,
             }
           }
-        } else {
+        } else if (out) {
           log.warn("fff glob failed", { dir, pattern: input.pattern, error: out.error })
         }
       }
@@ -426,7 +445,13 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
       const pick = current.pick.get(row.dir)
       if (!pick) return
 
-      const out = yield* fffSync("track query", () => pick.trackQuery(row.text, file))
+      const out = yield* fffSync("track query", () => pick.trackQuery(row.text, file)).pipe(
+        Effect.catch((error) => {
+          log.warn("fff track query failed", { dir: row.dir, query: row.text, file, error })
+          return Effect.succeed<Fff.Result<boolean> | undefined>(undefined)
+        }),
+      )
+      if (!out) return
       if (!out.ok) log.warn("fff track query failed", { dir: row.dir, query: row.text, file, error: out.error })
     })
 
