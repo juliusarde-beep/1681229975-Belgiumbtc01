@@ -627,6 +627,9 @@ export const layer = Layer.effect(
       const kind = input.type ?? (input.dirs === false ? "file" : "all")
       log.info("search", { query, kind })
 
+      yield* ensure()
+      const { cache } = yield* InstanceState.get(state)
+
       if (query && kind === "file") {
         const ctx = yield* InstanceState.context
         const files = yield* searchSvc.file({
@@ -637,13 +640,15 @@ export const layer = Layer.effect(
         if (files === undefined) {
           log.info("search", { query, kind, mode: "cache" })
         } else {
-          log.info("search", { query, kind, results: files.length, mode: "fff" })
-          return files
+          const cacheFiles = new Set(cache.files)
+          const sorted = fuzzysort.go(query, files.filter((file) => cacheFiles.has(file)), { limit }).map((item) => item.target)
+          if (sorted.length > 0) {
+            log.info("search", { query, kind, results: sorted.length, mode: "fff" })
+            return sorted
+          }
+          log.info("search", { query, kind, mode: "cache" })
         }
       }
-
-      yield* ensure()
-      const { cache } = yield* InstanceState.get(state)
 
       const preferHidden = query.startsWith(".") || query.includes("/.")
 
