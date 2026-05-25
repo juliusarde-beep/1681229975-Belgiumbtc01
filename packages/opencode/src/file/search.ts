@@ -211,7 +211,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
 
       const gate = yield* Deferred.make<Fff.Picker, Error>()
       current.wait.set(dir, gate)
-      try {
+      return yield* Effect.gen(function* () {
         yield* fs.ensureDir(root)
         const id = key(dir)
         const made = yield* Effect.sync(() =>
@@ -255,9 +255,14 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
         current.pick.set(dir, pick)
         yield* Deferred.succeed(gate, pick)
         return pick
-      } finally {
-        if (current.wait.get(dir) === gate) current.wait.delete(dir)
-      }
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            if (current.wait.get(dir) === gate) current.wait.delete(dir)
+            yield* Deferred.fail(gate, new Error("fff init interrupted")).pipe(Effect.ignore)
+          }),
+        ),
+      )
     })
 
     const files: Interface["files"] = (input) => rg.files(input)
