@@ -159,7 +159,6 @@ export class Compaction extends Schema.Class<Compaction>("Session.Message.Compac
   reason: SessionEvent.Compaction.Started.data.fields.reason,
   summary: Schema.String,
   include: Schema.String.pipe(Schema.optional),
-  status: SessionEvent.Compaction.Ended.data.fields.status,
   ...Base,
 }) {}
 

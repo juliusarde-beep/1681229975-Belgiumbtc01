@@ -2496,7 +2496,6 @@ export type SyncEventSessionNextCompactionEnded = {
     sessionID: string
     text: string
     include?: string
-    status?: "completed" | "failed" | "interrupted"
   }
 }
 
@@ -3239,7 +3238,6 @@ export type EventSessionNextCompactionEnded = {
     sessionID: string
     text: string
     include?: string
-    status?: "completed" | "failed" | "interrupted"
   }
 }
 
@@ -3624,7 +3622,6 @@ export type SessionMessageCompaction = {
   reason: "auto" | "manual"
   summary: string
   include?: string
-  status?: "completed" | "failed" | "interrupted"
   id: string
   metadata?: {
     [key: string]: unknown

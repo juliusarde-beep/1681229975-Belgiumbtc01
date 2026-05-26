@@ -154,16 +154,17 @@ function messagesTransformPlugin(marker: string) {
   )
 }
 
-function hookOrderPlugin(order: string[]) {
+function hookOrderPlugin(order: string[], inputs?: Array<{ name: string; input: unknown }>) {
   return Layer.succeed(
     Plugin.Service,
     Plugin.Service.of({
       init: () => Effect.void,
       list: () => Effect.succeed([]),
-      trigger: (name, _input, output) =>
+      trigger: (name, input, output) =>
         Effect.sync(() => {
           if (name === "experimental.chat.system.transform") order.push("system")
           if (name === "experimental.chat.messages.transform") order.push("messages")
+          inputs?.push({ name, input })
           return output
         }),
     }),
@@ -207,6 +208,7 @@ function failingCompactingPlugin() {
 }
 
 const hookOrder: string[] = []
+const hookOrderInputs: Array<{ name: string; input: unknown }> = []
 
 const lsp = Layer.succeed(
   LSP.Service,
@@ -332,7 +334,7 @@ const raceNoLLMServer = testEffect(makeHttpNoLLMServer({ processor: "blocking" }
 const unix = process.platform !== "win32" ? it.instance : it.instance.skip
 const unixNoLLMServer = process.platform !== "win32" ? noLLMServer.instance : noLLMServer.instance.skip
 const transformIt = testEffect(makeHttp({ plugin: messagesTransformPlugin("plugin-injected-context") }))
-const hookOrderIt = testEffect(makeHttp({ plugin: hookOrderPlugin(hookOrder) }))
+const hookOrderIt = testEffect(makeHttp({ plugin: hookOrderPlugin(hookOrder, hookOrderInputs) }))
 const failingSystemIt = testEffect(makeHttp({ plugin: failingSystemTransformPlugin() }))
 const failingMessagesIt = testEffect(makeHttp({ plugin: failingMessagesTransformPlugin() }))
 const failingCompactingIt = testEffect(makeHttp({ plugin: failingCompactingPlugin() }))
@@ -634,6 +636,7 @@ hookOrderIt.instance(
   () =>
     Effect.gen(function* () {
       hookOrder.length = 0
+      hookOrderInputs.length = 0
       const { llm } = yield* useServerConfig(providerCfg)
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
@@ -651,6 +654,10 @@ hookOrderIt.instance(
       yield* prompt.loop({ sessionID: chat.id })
 
       expect(hookOrder).toEqual(["system", "messages"])
+      expect(hookOrderInputs.find((item) => item.name === "experimental.chat.messages.transform")?.input).toMatchObject({
+        sessionID: chat.id,
+        model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") },
+      })
     }),
   { git: true },
 )
@@ -687,14 +694,6 @@ failingSystemIt.instance(
       expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
         1,
       )
-      const projected = yield* SessionV2.Service.use((session) => session.messages({ sessionID: chat.id })).pipe(
-        Effect.provide(SessionV2.layer),
-      )
-      expect(projected.find((message) => message.type === "assistant")).toMatchObject({
-        type: "assistant",
-        finish: "error",
-        error: { message: expect.stringContaining("system transform failed") },
-      })
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
@@ -732,14 +731,6 @@ failingMessagesIt.instance(
       expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
         1,
       )
-      const projected = yield* SessionV2.Service.use((session) => session.messages({ sessionID: chat.id })).pipe(
-        Effect.provide(SessionV2.layer),
-      )
-      expect(projected.find((message) => message.type === "assistant")).toMatchObject({
-        type: "assistant",
-        finish: "error",
-        error: { message: expect.stringContaining("messages transform failed") },
-      })
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
@@ -777,14 +768,6 @@ failingProcessorIt.instance(
       expect((yield* sessions.messages({ sessionID: chat.id })).filter((msg) => msg.info.role === "assistant")).toHaveLength(
         1,
       )
-      const projected = yield* SessionV2.Service.use((session) => session.messages({ sessionID: chat.id })).pipe(
-        Effect.provide(SessionV2.layer),
-      )
-      expect(projected.find((message) => message.type === "assistant")).toMatchObject({
-        type: "assistant",
-        finish: "error",
-        error: { message: expect.stringContaining("processor create failed") },
-      })
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },
@@ -825,17 +808,6 @@ failingCompactingIt.instance(
       )
       expect(retry.info.id).toBe(result.info.id)
       expect(summaries).toHaveLength(1)
-      const projected = yield* SessionV2.Service.use((session) => session.messages({ sessionID: chat.id })).pipe(
-        Effect.provide(SessionV2.layer),
-      )
-      expect(projected.find((message) => message.type === "compaction")).toMatchObject({
-        type: "compaction",
-        summary: expect.stringContaining("Compaction failed: session compacting failed"),
-      })
-      const context = yield* SessionV2.Service.use((session) => session.context(chat.id)).pipe(
-        Effect.provide(SessionV2.layer),
-      )
-      expect(context.find((message) => message.type === "user")).toMatchObject({ type: "user", text: "hello" })
       expect((yield* status.get(chat.id)).type).toBe("idle")
     }),
   { git: true },

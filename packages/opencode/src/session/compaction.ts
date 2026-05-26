@@ -428,19 +428,8 @@ export const layer = Layer.effect(
       }
       yield* session.updateMessage(msg)
       const system = LLM.buildSystem({ agent, model, parts: [], user: userMessage })
-      const endCompaction = (text: string, status: "failed" | "interrupted", include?: MessageID) =>
-        flags.experimentalEventSystem
-          ? events.publish(SessionEvent.Compaction.Ended, {
-              sessionID: input.sessionID,
-              timestamp: DateTime.makeUnsafe(Date.now()),
-              text,
-              include,
-              status,
-            })
-          : Effect.void
       const removeInterruptedSummary = Effect.gen(function* () {
         yield* session.removeMessage({ sessionID: input.sessionID, messageID: msg.id }).pipe(Effect.ignore)
-        yield* endCompaction("Compaction interrupted", "interrupted")
         yield* status.set(input.sessionID, { type: "idle" })
       })
       const finalizeFailedSummary = (error: unknown) =>
@@ -459,7 +448,6 @@ export const layer = Layer.effect(
               timestamp: DateTime.makeUnsafe(Date.now()),
             })
           }
-          yield* endCompaction(`Compaction failed: ${errorMessage(error)}`, "failed")
           yield* bus.publish(Session.Event.Error, { sessionID: input.sessionID, error: msg.error })
           yield* status.set(input.sessionID, { type: "idle" })
         })
@@ -510,23 +498,21 @@ export const layer = Layer.effect(
           Effect.onInterrupt(() => removeInterruptedSummary),
         )
       if (!processor) return "stop"
-      const result = yield* processor
-        .process({
-          user: userMessage,
-          agent,
-          sessionID: input.sessionID,
-          tools: {},
-          system,
-          messages: [
-            ...prepared.messages,
-            {
-              role: "user",
-              content: [{ type: "text", text: prepared.nextPrompt }],
-            },
-          ],
-          model,
-        })
-        .pipe(Effect.onInterrupt(() => endCompaction("Compaction interrupted", "interrupted")))
+      const result = yield* processor.process({
+        user: userMessage,
+        agent,
+        sessionID: input.sessionID,
+        tools: {},
+        system,
+        messages: [
+          ...prepared.messages,
+          {
+            role: "user",
+            content: [{ type: "text", text: prepared.nextPrompt }],
+          },
+        ],
+        model,
+      })
 
       if (result === "compact") {
         processor.message.error = new MessageV2.ContextOverflowError({
@@ -536,7 +522,6 @@ export const layer = Layer.effect(
         }).toObject()
         processor.message.finish = "error"
         yield* session.updateMessage(processor.message)
-        yield* endCompaction(errorMessage(processor.message.error), "failed")
         return "stop"
       }
 
@@ -631,10 +616,7 @@ export const layer = Layer.effect(
         }
       }
 
-      if (processor.message.error) {
-        yield* endCompaction(errorMessage(processor.message.error), "failed")
-        return "stop"
-      }
+      if (processor.message.error) return "stop"
       if (result === "continue") {
         const summary = summaryText(
           (yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)).find(
@@ -650,7 +632,6 @@ export const layer = Layer.effect(
             timestamp: DateTime.makeUnsafe(Date.now()),
             text: summary ?? "",
             include: selected.tail_start_id,
-            status: "completed",
           })
         }
         yield* bus.publish(Event.Compacted, { sessionID: input.sessionID })

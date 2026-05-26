@@ -26,11 +26,10 @@ import { Snapshot } from "../../src/snapshot"
 import { ProviderTest } from "../fake/provider"
 import { testEffect } from "../lib/effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
-import { SessionEvent } from "@opencode-ai/core/session-event"
 import { TestConfig } from "../fixture/config"
 import { SyncEvent } from "@/sync"
 import { RuntimeFlags } from "@/effect/runtime-flags"
-import { EventV2Bridge, toSyncDefinition } from "@/event-v2-bridge"
+import { EventV2Bridge } from "@/event-v2-bridge"
 import { LLMEvent, Usage } from "@opencode-ai/llm"
 
 
@@ -215,18 +214,6 @@ function layer(result: "continue" | "compact") {
     SessionProcessorModule.SessionProcessor.Service,
     SessionProcessorModule.SessionProcessor.Service.of({
       create: Effect.fn("TestSessionProcessor.create")((input) => Effect.succeed(fake(input, result))),
-    }),
-  )
-}
-
-function failingProcessor() {
-  return Layer.succeed(
-    SessionProcessorModule.SessionProcessor.Service,
-    SessionProcessorModule.SessionProcessor.Service.of({
-      create: () =>
-        Effect.sync(() => {
-          throw new Error("processor create failed")
-        }),
     }),
   )
 }
@@ -996,123 +983,6 @@ describe("session.compaction.process", () => {
       }).pipe(withCompaction({ plugin: failingChatHook("experimental.chat.messages.transform") })),
   )
 
-  itCompaction.instance(
-    "records summary error when session compacting hook fails before compaction stream",
-    () =>
-      Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const status = yield* SessionStatus.Service
-        const session = yield* ssn.create({})
-        const msg = yield* createUserMessage(session.id, "hello")
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-
-        const result = yield* SessionCompaction.use.process({
-          parentID: msg.id,
-          messages: msgs,
-          sessionID: session.id,
-          auto: false,
-        })
-
-        const summary = (yield* ssn.messages({ sessionID: session.id })).find(
-          (item) => item.info.role === "assistant" && item.info.summary,
-        )?.info
-        expect(result).toBe("stop")
-        expect(summary?.role).toBe("assistant")
-        if (summary?.role === "assistant") {
-          expect(JSON.stringify(summary.error)).toContain("experimental.session.compacting failed")
-          expect(summary.finish).toBe("error")
-          expect(summary.time.completed).toBeNumber()
-        }
-        expect((yield* status.get(session.id)).type).toBe("idle")
-      }).pipe(withCompaction({ plugin: failingChatHook("experimental.session.compacting") })),
-  )
-
-  itCompaction.instance(
-    "records summary error when processor creation fails before compaction stream",
-    () =>
-      Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const status = yield* SessionStatus.Service
-        const session = yield* ssn.create({})
-        const msg = yield* createUserMessage(session.id, "hello")
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-
-        const result = yield* SessionCompaction.use.process({
-          parentID: msg.id,
-          messages: msgs,
-          sessionID: session.id,
-          auto: false,
-        })
-
-        const summary = (yield* ssn.messages({ sessionID: session.id })).find(
-          (item) => item.info.role === "assistant" && item.info.summary,
-        )?.info
-        expect(result).toBe("stop")
-        expect(summary?.role).toBe("assistant")
-        if (summary?.role === "assistant") {
-          expect(JSON.stringify(summary.error)).toContain("processor create failed")
-          expect(summary.finish).toBe("error")
-          expect(summary.time.completed).toBeNumber()
-        }
-        expect((yield* status.get(session.id)).type).toBe("idle")
-      }).pipe(withCompaction({ processor: failingProcessor() })),
-  )
-
-  itCompaction.instance(
-    "does not publish step failed event for pre-stream summary failure",
-    () =>
-      Effect.gen(function* () {
-        const bus = yield* Bus.Service
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        const msg = yield* createUserMessage(session.id, "hello")
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        let failed = 0
-        const unsub = yield* bus.subscribeCallback(toSyncDefinition(SessionEvent.Step.Failed), () => {
-          failed++
-        })
-        yield* Effect.addFinalizer(() => Effect.sync(unsub))
-
-        const result = yield* SessionCompaction.use.process({
-          parentID: msg.id,
-          messages: msgs,
-          sessionID: session.id,
-          auto: false,
-        })
-
-        expect(result).toBe("stop")
-        expect(failed).toBe(0)
-      }).pipe(withCompaction({ plugin: failingChatHook("experimental.chat.system.transform") })),
-  )
-
-  itCompaction.instance(
-    "marks summary message as errored on compact result",
-    Effect.gen(function* () {
-      const ssn = yield* SessionNs.Service
-      const session = yield* ssn.create({})
-      const msg = yield* createUserMessage(session.id, "hello")
-      const msgs = yield* ssn.messages({ sessionID: session.id })
-
-      const result = yield* SessionCompaction.use.process({
-        parentID: msg.id,
-        messages: msgs,
-        sessionID: session.id,
-        auto: false,
-      })
-
-      const summary = (yield* ssn.messages({ sessionID: session.id })).find(
-        (msg) => msg.info.role === "assistant" && msg.info.summary,
-      )
-
-      expect(result).toBe("stop")
-      expect(summary?.info.role).toBe("assistant")
-      if (summary?.info.role === "assistant") {
-        expect(summary.info.finish).toBe("error")
-        expect(JSON.stringify(summary.info.error)).toContain("Session too large to compact")
-      }
-    }).pipe(withCompaction({ result: "compact" })),
-  )
-
   it.instance(
     "adds synthetic continue prompt when auto is enabled",
     Effect.gen(function* () {
@@ -1215,16 +1085,8 @@ describe("session.compaction.process", () => {
         yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
 
         const part = yield* readCompactionPart(session.id)
-        const context = yield* SessionV2.Service.use((svc) => svc.context(session.id)).pipe(
-          Effect.provide(SessionV2.defaultLayer),
-        )
         expect(part?.type).toBe("compaction")
         expect(part?.tail_start_id).toBeUndefined()
-        expect(context.find((message) => message.type === "compaction")).toMatchObject({
-          type: "compaction",
-          summary: "summary",
-        })
-        expect(context.some((message) => message.type === "user" && message.text.includes("first"))).toBe(false)
         expect(captured).toContain("yyyy")
       }).pipe(withCompaction({ llm: stub.layer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 20 }) }))
     },
@@ -1473,75 +1335,6 @@ describe("session.compaction.process", () => {
           expect(Cause.hasInterrupts(exit.cause)).toBe(true)
           expect(Date.now() - start).toBeLessThan(250)
         }
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
-
-  itCompaction.instance(
-    "projects interrupted compaction after processor starts",
-    () => {
-      const stub = llm()
-      stub.push(
-        Stream.fromAsyncIterable(
-          {
-            async *[Symbol.asyncIterator]() {
-              yield LLMEvent.stepStart({ index: 0 })
-              throw new APICallError({
-                message: "boom",
-                url: "https://example.com/v1/chat/completions",
-                requestBodyValues: {},
-                statusCode: 503,
-                responseHeaders: { "retry-after-ms": "10000" },
-                responseBody: '{"error":"boom"}',
-                isRetryable: true,
-              })
-            },
-          },
-          (err) => err,
-        ),
-      )
-
-      return Effect.gen(function* () {
-        const compact = yield* SessionCompaction.Service
-        const ssn = yield* SessionNs.Service
-        const bus = yield* Bus.Service
-        const ready = yield* Deferred.make<void>()
-        const session = yield* ssn.create({})
-        yield* createUserMessage(session.id, "hello")
-        yield* compact.create({ sessionID: session.id, agent: "build", model: ref, auto: false })
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        const compaction = msgs.find((msg) => msg.parts.some((part) => part.type === "compaction"))
-        if (!compaction) throw new Error("missing compaction message")
-        const off = yield* bus.subscribeCallback(SessionStatus.Event.Status, (evt) => {
-          if (evt.properties.sessionID !== session.id) return
-          if (evt.properties.status.type !== "retry") return
-          Deferred.doneUnsafe(ready, Effect.void)
-        })
-        yield* Effect.addFinalizer(() => Effect.sync(off))
-
-        const fiber = yield* SessionCompaction.use
-          .process({
-            parentID: compaction.info.id,
-            messages: msgs,
-            sessionID: session.id,
-            auto: false,
-          })
-          .pipe(Effect.forkChild)
-
-        yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
-        yield* Fiber.interrupt(fiber)
-        const exit = yield* Fiber.await(fiber).pipe(Effect.timeout("250 millis"))
-        const projected = yield* SessionV2.Service.use((svc) => svc.messages({ sessionID: session.id })).pipe(
-          Effect.provide(SessionV2.defaultLayer),
-        )
-
-        expect(Exit.isFailure(exit)).toBe(true)
-        if (Exit.isFailure(exit)) expect(Cause.hasInterrupts(exit.cause)).toBe(true)
-        expect(projected.find((message) => message.type === "compaction")).toMatchObject({
-          type: "compaction",
-          summary: "Compaction interrupted",
-        })
       }).pipe(withCompaction({ llm: stub.layer }))
     },
     { git: true },

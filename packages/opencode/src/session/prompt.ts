@@ -1383,16 +1383,6 @@ export const layer = Layer.effect(
               msg.time.completed = Date.now()
               yield* sessions.updateMessage(msg)
               if (flags.experimentalEventSystem) {
-                yield* events.publish(SessionEvent.Step.Started, {
-                  sessionID,
-                  agent: msg.agent,
-                  model: {
-                    id: ModelV2.ID.make(msg.modelID),
-                    providerID: ProviderV2.ID.make(msg.providerID),
-                    variant: ModelV2.VariantID.make(msg.variant ?? "default"),
-                  },
-                  timestamp: DateTime.makeUnsafe(Date.now()),
-                })
                 yield* events.publish(SessionEvent.Step.Failed, {
                   sessionID,
                   error: {
