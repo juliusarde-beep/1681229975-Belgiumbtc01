@@ -316,6 +316,8 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
       if (!profile && !awsAccessKeyId && !awsBearerToken && !awsWebIdentityTokenFile && !containerCreds)
         return { autoload: false }
 
+      const ctx = yield* InstanceState.context
+
       const { fromNodeProviderChain } = yield* Effect.promise(() => import("@aws-sdk/credential-providers"))
 
       const providerOptions: Record<string, any> = {
@@ -334,7 +336,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
             return await rawProvider()
           } catch (e) {
             if (e instanceof Error && e.name === "CredentialsProviderError") {
-              void Bus.publish(TuiEvent.ToastShow, {
+              void Bus.publish(ctx, TuiEvent.ToastShow, {
                 variant: "warning",
                 message: "AWS SSO session expired — re-authenticating...",
                 duration: 5000,
@@ -344,7 +346,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
                 const child = spawn("aws", args, { stdio: "pipe" })
                 child.on("exit", (code) => {
                   if (code === 0) {
-                    void Bus.publish(TuiEvent.ToastShow, {
+                    void Bus.publish(ctx, TuiEvent.ToastShow, {
                       variant: "success",
                       message: "AWS SSO re-authentication successful",
                       duration: 5000,
