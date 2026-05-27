@@ -30,6 +30,7 @@ export interface FileInput {
   readonly query: string
   readonly limit?: number
   readonly current?: string
+  readonly kind?: "file" | "directory" | "all"
 }
 
 export interface GlobInput {
@@ -147,6 +148,42 @@ function item(hit: Fff.Hit): Item {
   }
 }
 
+function collectPaths<T>(
+  out: { items: T[]; scores: Array<{ total: number }> },
+  toPath: (item: T) => string,
+): string[] {
+  return Array.from(
+    new Set(
+      out.items.flatMap((item, idx): string[] => {
+        const score = out.scores[idx]
+        if (!score || score.total <= 0) return []
+        return [toPath(item)]
+      }),
+    ),
+  )
+}
+
+function searchFff(
+  pick: Fff.Picker,
+  kind: "file" | "directory" | "all",
+  query: string,
+  opts: { currentFile?: string; pageIndex?: number; pageSize?: number },
+): Fff.Result<string[]> {
+  if (kind === "directory") {
+    const out = pick.directorySearch(query, opts)
+    if (!out.ok) return out
+    return { ok: true, value: collectPaths(out.value, (entry) => normalize(entry.relativePath)) }
+  }
+  if (kind === "all") {
+    const out = pick.mixedSearch(query, opts)
+    if (!out.ok) return out
+    return { ok: true, value: collectPaths(out.value, (entry) => normalize(entry.item.relativePath)) }
+  }
+  const out = pick.fileSearch(query, opts)
+  if (!out.ok) return out
+  return { ok: true, value: collectPaths(out.value, (entry) => normalize(entry.relativePath)) }
+}
+
 export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.Service> = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -161,9 +198,13 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
             recent: [] as Query[],
           }
           yield* Effect.addFinalizer(() =>
-            Effect.forEach(next.pick.values(), (pick) => fffSync("destroy picker", () => pick.destroy()).pipe(Effect.ignore), {
-              discard: true,
-            }),
+            Effect.forEach(
+              next.pick.values(),
+              (pick) => fffSync("destroy picker", () => pick.destroy()).pipe(Effect.ignore),
+              {
+                discard: true,
+              },
+            ),
           )
           return next
         }),
@@ -171,6 +212,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
     )
 
     const rip = Effect.fn("Search.rip")(function* (input: Ripgrep.SearchInput) {
+      throw new Error("ripgrep failed")
       const out = yield* rg.search(input)
       return {
         items: out.items,
@@ -207,6 +249,10 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
             basePath: dir,
             frecencyDbPath: path.join(root, `${id}.frecency.mdb`),
             historyDbPath: path.join(root, `${id}.history.mdb`),
+            // fff uses a bit different log version, also with spans so keep
+            // them in the same folder for debuggability
+            logFilePath: path.join(Global.Path.log, "fff.log"),
+            logLevel: Log.getLevel().toLowerCase() as Lowercase<Log.Level>,
             aiMode: true,
           }),
         )
@@ -259,38 +305,32 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
     const file: Interface["file"] = Effect.fn("Search.file")(function* (input) {
       const query = input.query.trim()
       if (!query) return []
+      const kind = input.kind ?? "file"
 
       const pick = yield* picker(input.cwd).pipe(Effect.catch(() => Effect.succeed<Fff.Picker | undefined>(undefined)))
       if (!pick) return undefined
 
       const dir = AppFileSystem.resolve(input.cwd)
-      const out = yield* fffSync("file search", () =>
-        pick.fileSearch(query, {
+      const limit = input.limit ?? 100
+      const out = yield* fffSync(`${kind} search`, () =>
+        searchFff(pick, kind, query, {
           pageIndex: 0,
           currentFile: input.current, // supports both relative and absolute (relative preferred)
-          pageSize: Math.max(input.limit ?? 100, 100),
+          pageSize: limit,
         }),
       ).pipe(
         Effect.catch((error) => {
-          log.warn("fff file search failed", { dir, query, error })
-          return Effect.succeed<Fff.Result<Fff.Search> | undefined>(undefined)
+          log.warn(`fff ${kind} search failed`, { dir, query, error })
+          return Effect.succeed<Fff.Result<string[]> | undefined>(undefined)
         }),
       )
       if (!out) return undefined
       if (!out.ok) {
-        log.warn("fff file search failed", { dir, query, error: out.error })
+        log.warn(`fff ${kind} search failed`, { dir, query, error: out.error })
         return undefined
       }
 
-      const rows: string[] = Array.from(
-        new Set(
-          out.value.items.flatMap((item, idx): string[] => {
-            const score = out.value.scores[idx]
-            if (!score || score.total <= 0) return []
-            return [normalize(item.relativePath)]
-          }),
-        ),
-      )
+      const rows = out.value
       const current = yield* InstanceState.get(state)
       remember(
         current,
@@ -298,7 +338,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
         query,
         rows.map((row) => path.join(dir, row)),
       )
-      return rows.slice(0, input.limit ?? 100)
+      return rows.slice(0, limit)
     })
 
     const search: Interface["search"] = Effect.fn("Search.search")(function* (input) {

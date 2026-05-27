@@ -1,10 +1,14 @@
 import {
   FileFinder,
+  type DirItem,
+  type DirSearchResult,
   type FileItem,
   type GrepCursor,
   type GrepMatch,
   type GrepResult,
   type InitOptions,
+  type MixedItem,
+  type MixedSearchResult,
   type SearchResult,
 } from "@ff-labs/fff-bun"
 
@@ -19,7 +23,24 @@ export interface Search {
   totalFiles: number
 }
 
+export interface DirSearch {
+  items: DirItem[]
+  scores: DirSearchResult["scores"]
+  totalMatched: number
+  totalDirs: number
+}
+
+export interface MixedSearch {
+  items: MixedItem[]
+  scores: MixedSearchResult["scores"]
+  totalMatched: number
+  totalFiles: number
+  totalDirs: number
+}
+
 export type File = FileItem
+export type Directory = DirItem
+export type Mixed = MixedItem
 export type Cursor = GrepCursor | null
 export type Hit = GrepMatch
 
@@ -45,6 +66,22 @@ export interface Picker {
       pageSize?: number
     },
   ): Result<Search>
+  directorySearch(
+    query: string,
+    opts?: {
+      currentFile?: string
+      pageIndex?: number
+      pageSize?: number
+    },
+  ): Result<DirSearch>
+  mixedSearch(
+    query: string,
+    opts?: {
+      currentFile?: string
+      pageIndex?: number
+      pageSize?: number
+    },
+  ): Result<MixedSearch>
   grep(
     query: string,
     opts?: {
@@ -76,6 +113,8 @@ export function create(opts: Init): Result<Picker> {
       isScanning: () => pick.isScanning(),
       refreshGitStatus: () => pick.refreshGitStatus(),
       fileSearch: (query, next) => pick.fileSearch(query, next),
+      directorySearch: (query, next) => pick.directorySearch(query, next),
+      mixedSearch: (query, next) => pick.mixedSearch(query, next),
       grep: (query, next) => pick.grep(query, next),
       trackQuery: (query, file) => pick.trackQuery(query, file),
       getHistoricalQuery: (offset) => pick.getHistoricalQuery(offset),

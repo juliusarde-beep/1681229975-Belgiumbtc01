@@ -628,28 +628,25 @@ export const layer = Layer.effect(
       log.info("search", { query, kind })
 
       yield* ensure()
-      const { cache } = yield* InstanceState.get(state)
 
-      if (query && kind === "file") {
+      // Trust fff's own ranking and ignore rules when it returns hits. Fall
+      // back to the in-memory cache only when fff is unavailable or returns
+      // nothing (very short queries, exotic patterns, etc.).
+      if (query) {
         const ctx = yield* InstanceState.context
-        const files = yield* searchSvc.file({
+        const fffRows = yield* searchSvc.file({
           cwd: ctx.directory,
           query,
+          kind,
           limit,
         }).pipe(Effect.orDie)
-        if (files === undefined) {
-          log.info("search", { query, kind, mode: "cache" })
-        } else {
-          const cacheFiles = new Set(cache.files)
-          const sorted = fuzzysort.go(query, files.filter((file) => cacheFiles.has(file)), { limit }).map((item) => item.target)
-          if (sorted.length > 0) {
-            log.info("search", { query, kind, results: sorted.length, mode: "fff" })
-            return sorted
-          }
-          log.info("search", { query, kind, mode: "cache" })
+        if (fffRows !== undefined && fffRows.length > 0) {
+          log.info("search", { query, kind, results: fffRows.length, mode: "fff" })
+          return fffRows.slice(0, limit)
         }
       }
 
+      const { cache } = yield* InstanceState.get(state)
       const preferHidden = query.startsWith(".") || query.includes("/.")
 
       if (!query) {
@@ -658,12 +655,11 @@ export const layer = Layer.effect(
       }
 
       const items = kind === "file" ? cache.files : kind === "directory" ? cache.dirs : [...cache.files, ...cache.dirs]
-
       const searchLimit = kind === "directory" && !preferHidden ? limit * 20 : limit
       const sorted = fuzzysort.go(query, items, { limit: searchLimit }).map((item) => item.target)
       const output = kind === "directory" ? sortHiddenLast(sorted, preferHidden).slice(0, limit) : sorted
 
-      log.info("search", { query, kind, results: output.length })
+      log.info("search", { query, kind, results: output.length, mode: "cache" })
       return output
     })
 

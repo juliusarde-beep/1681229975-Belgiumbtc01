@@ -9,6 +9,8 @@ export interface Init {
   disableContentIndexing?: boolean
   disableWatch?: boolean
   aiMode?: boolean
+  logFilePath?: string
+  logLevel?: "trace" | "debug" | "info" | "warn" | "error"
 }
 
 export interface File {
@@ -17,11 +19,34 @@ export interface File {
   modified: number
 }
 
+export interface Directory {
+  relativePath: string
+  dirName: string
+  maxAccessFrecency: number
+}
+
+export type Mixed = { type: "file"; item: File } | { type: "directory"; item: Directory }
+
 export interface Search {
   items: File[]
   scores: Array<{ total: number }>
   totalMatched: number
   totalFiles: number
+}
+
+export interface DirSearch {
+  items: Directory[]
+  scores: Array<{ total: number }>
+  totalMatched: number
+  totalDirs: number
+}
+
+export interface MixedSearch {
+  items: Mixed[]
+  scores: Array<{ total: number }>
+  totalMatched: number
+  totalFiles: number
+  totalDirs: number
 }
 
 export type Cursor = null
@@ -59,6 +84,22 @@ export interface Picker {
       pageSize?: number
     },
   ): Result<Search>
+  directorySearch(
+    query: string,
+    opts?: {
+      currentFile?: string
+      pageIndex?: number
+      pageSize?: number
+    },
+  ): Result<DirSearch>
+  mixedSearch(
+    query: string,
+    opts?: {
+      currentFile?: string
+      pageIndex?: number
+      pageSize?: number
+    },
+  ): Result<MixedSearch>
   grep(
     query: string,
     opts?: {
