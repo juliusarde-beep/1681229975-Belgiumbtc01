@@ -78,14 +78,6 @@ function normalize(text: string) {
   return text.replaceAll("\\", "/")
 }
 
-function blocked(rel: string) {
-  return normalize(rel).split("/").includes(".git")
-}
-
-function basename(file: string) {
-  return normalize(file).split("/").at(-1) ?? file
-}
-
 function allow(glob: string[] | undefined, rel: string, file: string) {
   if (!glob?.length) return true
   const include = glob.filter((item) => !item.startsWith("!"))
@@ -93,18 +85,6 @@ function allow(glob: string[] | undefined, rel: string, file: string) {
   if (include.length > 0 && !include.some((item) => Glob.match(item, rel) || Glob.match(item, file))) return false
   if (exclude.some((item) => Glob.match(item, rel) || Glob.match(item, file))) return false
   return true
-}
-
-function include(pattern: string) {
-  const value = pattern.trim().replaceAll("\\", "/")
-  if (!value) return "*"
-  const flat = value.replaceAll("**/", "").replaceAll("/**", "/")
-  const idx = flat.lastIndexOf("/")
-  if (idx < 0) return flat
-  const dir = flat.slice(0, idx + 1)
-  const glob = flat.slice(idx + 1)
-  if (!glob) return dir
-  return `${dir} ${glob}`
 }
 
 // fff supports glob narrowing for any search out of the box
@@ -148,10 +128,7 @@ function item(hit: Fff.Hit): Item {
   }
 }
 
-function collectPaths<T>(
-  out: { items: T[]; scores: Array<{ total: number }> },
-  toPath: (item: T) => string,
-): string[] {
+function collectPaths<T>(out: { items: T[]; scores: Array<{ total: number }> }, toPath: (item: T) => string): string[] {
   return Array.from(
     new Set(
       out.items.flatMap((item, idx): string[] => {
@@ -212,7 +189,6 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
     )
 
     const rip = Effect.fn("Search.rip")(function* (input: Ripgrep.SearchInput) {
-      throw new Error("ripgrep failed")
       const out = yield* rg.search(input)
       return {
         items: out.items,
@@ -396,10 +372,13 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
       const pick = yield* picker(dir).pipe(Effect.catch(() => Effect.succeed<Fff.Picker | undefined>(undefined)))
 
       if (pick) {
+        // fff treats glob patterns deterministically; pass through unchanged
+        // so it stays in glob mode instead of being rewritten to a fuzzy text
+        // query.
         const out = yield* fffSync("glob file search", () =>
-          pick.fileSearch(include(input.pattern), {
+          pick.fileSearch(normalize(input.pattern), {
             pageIndex: 0,
-            pageSize: Math.max(limit * 4, 200),
+            pageSize: limit,
           }),
         ).pipe(
           Effect.catch((error) => {
@@ -409,31 +388,23 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Ripgrep.
         )
 
         if (out?.ok) {
-          const rows: string[] = Array.from(
-            new Set(
-              out.value.items
-                .map((item) => normalize(item.relativePath))
-                .filter((file) => !blocked(file))
-                .filter((file) => Glob.match(input.pattern, file) || Glob.match(input.pattern, basename(file))),
-            ),
+          const rows: string[] = Array.from(new Set(out.value.items.map((item) => normalize(item.relativePath))))
+
+          const current = yield* InstanceState.get(state)
+          remember(
+            current,
+            dir,
+            input.pattern,
+            rows.map((row) => path.join(dir, row)),
           )
 
-          if (rows.length > 0) {
-            const current = yield* InstanceState.get(state)
-            remember(
-              current,
-              dir,
-              input.pattern,
-              rows.map((row) => path.join(dir, row)),
-            )
-
-            return {
-              files: rows.slice(0, limit).map((row) => path.join(dir, row)),
-              truncated: rows.length > limit,
-            }
+          return {
+            files: rows.slice(0, limit).map((row) => path.join(dir, row)),
+            truncated: rows.length > limit,
           }
         } else if (out) {
           log.warn("fff glob failed", { dir, pattern: input.pattern, error: out.error })
+          // fall through to the fallback
         }
       }
 
