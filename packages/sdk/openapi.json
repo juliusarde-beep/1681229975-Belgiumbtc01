@@ -13893,6 +13893,61 @@
         "enum": ["auto", "stretch"],
         "description": "@deprecated Always uses stretch layout."
       },
+      "WebSearchProviderConfig": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Enable or disable this websearch provider. Built-in providers (exa, parallel) are disabled by default."
+          },
+          "label": {
+            "type": "string",
+            "description": "Display label shown in the UI. Defaults to a label derived from the provider id."
+          },
+          "url": {
+            "type": "string",
+            "description": "MCP endpoint URL (HTTP JSON-RPC `tools/call`). Supports `{env:NAME}` substitution. Required for user-defined providers."
+          },
+          "tool": {
+            "type": "string",
+            "description": "MCP tool name to invoke. Required for user-defined providers."
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional headers to send with each request. Supports `{env:NAME}` substitution in values."
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Mapping from normalized tool parameters to the MCP tool arguments. String values support `{query}`, `{numResults}`, `{type}`, `{livecrawl}`, `{contextMaxCharacters}`, `{sessionID}` placeholders. Required for user-defined providers."
+          },
+          "weight": {
+            "type": "number",
+            "description": "Relative weight for deterministic per-session selection across enabled providers. Defaults to 1. Must be a positive integer."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WebSearchConfig": {
+        "type": "object",
+        "properties": {
+          "default": {
+            "type": "string",
+            "description": "Default provider id to use when more than one provider is enabled. Overridden by the `OPENCODE_WEBSEARCH_PROVIDER` environment variable."
+          },
+          "providers": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WebSearchProviderConfig"
+            },
+            "description": "Map of websearch providers keyed by id. Entries for built-in ids (exa, parallel) deep-merge over the built-in descriptor; any other key defines a new provider."
+          }
+        },
+        "additionalProperties": false
+      },
       "ImageAttachmentConfig": {
         "type": "object",
         "properties": {
@@ -14246,6 +14301,10 @@
           },
           "permission": {
             "$ref": "#/components/schemas/PermissionConfig"
+          },
+          "websearch": {
+            "$ref": "#/components/schemas/WebSearchConfig",
+            "description": "Websearch tool configuration. Register additional providers under `providers` and pick a `default` when more than one is enabled."
           },
           "tools": {
             "type": "object",

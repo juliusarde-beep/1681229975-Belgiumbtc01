@@ -1169,6 +1169,54 @@ export type McpRemoteConfig = {
  */
 export type LayoutConfig = "auto" | "stretch"
 
+export type WebSearchProviderConfig = {
+  /**
+   * Enable or disable this websearch provider. Built-in providers (exa, parallel) are disabled by default.
+   */
+  enabled?: boolean
+  /**
+   * Display label shown in the UI. Defaults to a label derived from the provider id.
+   */
+  label?: string
+  /**
+   * MCP endpoint URL (HTTP JSON-RPC `tools/call`). Supports `{env:NAME}` substitution. Required for user-defined providers.
+   */
+  url?: string
+  /**
+   * MCP tool name to invoke. Required for user-defined providers.
+   */
+  tool?: string
+  /**
+   * Optional headers to send with each request. Supports `{env:NAME}` substitution in values.
+   */
+  headers?: {
+    [key: string]: string
+  }
+  /**
+   * Mapping from normalized tool parameters to the MCP tool arguments. String values support `{query}`, `{numResults}`, `{type}`, `{livecrawl}`, `{contextMaxCharacters}`, `{sessionID}` placeholders. Required for user-defined providers.
+   */
+  args?: {
+    [key: string]: unknown
+  }
+  /**
+   * Relative weight for deterministic per-session selection across enabled providers. Defaults to 1. Must be a positive integer.
+   */
+  weight?: number
+}
+
+export type WebSearchConfig = {
+  /**
+   * Default provider id to use when more than one provider is enabled. Overridden by the `OPENCODE_WEBSEARCH_PROVIDER` environment variable.
+   */
+  default?: string
+  /**
+   * Map of websearch providers keyed by id. Entries for built-in ids (exa, parallel) deep-merge over the built-in descriptor; any other key defines a new provider.
+   */
+  providers?: {
+    [key: string]: WebSearchProviderConfig
+  }
+}
+
 export type ImageAttachmentConfig = {
   auto_resize?: boolean
   max_width?: number
@@ -1291,6 +1339,10 @@ export type Config = {
   instructions?: Array<string>
   layout?: LayoutConfig
   permission?: PermissionConfig
+  /**
+   * Websearch tool configuration. Register additional providers under `providers` and pick a `default` when more than one is enabled.
+   */
+  websearch?: WebSearchConfig
   tools?: {
     [key: string]: boolean
   }
