@@ -207,13 +207,15 @@ export const layer = Layer.effect(
         if (direction === "previous" && order === "desc") order = "asc"
         const conditions: SQL[] = []
         if (input.directory) conditions.push(eq(SessionTable.directory, PathStorage.absolute(input.directory)))
-        if (input.path)
+        if (input.path) {
+          const sessionPath = PathStorage.path(input.path)
           conditions.push(
             or(
-              eq(SessionTable.path, PathStorage.path(input.path)),
-              like(SessionTable.path, `${PathStorage.path(input.path)}/%`),
+              eq(SessionTable.path, sessionPath),
+              like(SessionTable.path, `${sessionPath}/%`),
             )!,
           )
+        }
         if (input.workspaceID) conditions.push(eq(SessionTable.workspace_id, input.workspaceID))
         if (input.roots) conditions.push(isNull(SessionTable.parent_id))
         if (input.start) conditions.push(gte(sortColumn, input.start))
