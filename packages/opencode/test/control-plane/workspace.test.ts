@@ -33,6 +33,7 @@ import { SessionPrompt } from "@/session/prompt"
 import { Project } from "@/project/project"
 import { Vcs } from "@/project/vcs"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import * as PathStorage from "@/util/path-storage"
 
 void Log.init({ print: false })
 
@@ -302,7 +303,7 @@ function insertProject(id: ProjectID, worktree: string) {
       .insert(ProjectTable)
       .values({
         id,
-        worktree,
+        worktree: PathStorage.absolute(worktree),
         vcs: null,
         name: null,
         time_created: Date.now(),

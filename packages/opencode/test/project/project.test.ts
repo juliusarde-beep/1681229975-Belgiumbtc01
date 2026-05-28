@@ -25,6 +25,7 @@ import { Project as ProjectV2 } from "@opencode-ai/core/project"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { testEffect } from "../lib/effect"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import * as PathStorage from "@/util/path-storage"
 
 void Log.init({ print: false })
 
@@ -209,7 +210,7 @@ describe("Project.fromDirectory", () => {
               id: sessionID,
               project_id: rootProject.id,
               slug: sessionID,
-              directory: tmp,
+              directory: PathStorage.absolute(tmp),
               title: "test",
               version: "0.0.0-test",
               time_created: Date.now(),

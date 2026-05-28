@@ -12,6 +12,7 @@ import { tmpdirScoped } from "../fixture/fixture"
 import { Effect, Layer } from "effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { testEffect } from "../lib/effect"
+import * as PathStorage from "@/util/path-storage"
 
 void Log.init({ print: false })
 
@@ -24,20 +25,10 @@ function legacySessionID() {
 
 function seed(opts: { id: SessionID; dir: string; project: ProjectID }) {
   const now = Date.now()
-  Database.use((db) =>
-    db
-      .insert(SessionTable)
-      .values({
-        id: opts.id,
-        project_id: opts.project,
-        slug: opts.id,
-        directory: opts.dir,
-        title: "test",
-        version: "0.0.0-test",
-        time_created: now,
-        time_updated: now,
-      })
-      .run(),
+  const directory = opts.dir ? PathStorage.absolute(opts.dir) : opts.dir
+  Database.Client().$client.run(
+    "INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    [opts.id, opts.project, opts.id, directory, "test", "0.0.0-test", now, now],
   )
 }
 
@@ -47,7 +38,7 @@ function ensureGlobal() {
       .insert(ProjectTable)
       .values({
         id: ProjectID.global,
-        worktree: "/",
+        worktree: PathStorage.absolute("/"),
         time_created: Date.now(),
         time_updated: Date.now(),
         sandboxes: [],

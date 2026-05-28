@@ -21,6 +21,7 @@ import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { AbsolutePath, NonNegativeInt, optionalOmitUndefined } from "@opencode-ai/core/schema"
 import { serviceUse } from "@opencode-ai/core/effect/service-use"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import * as PathStorage from "@/util/path-storage"
 
 const log = Log.create({ service: "project" })
 
@@ -73,7 +74,7 @@ export function fromRow(row: Row): Info {
       : undefined
   return {
     id: row.id,
-    worktree: row.worktree,
+    worktree: PathStorage.toPlatform(row.worktree),
     vcs: row.vcs ? Schema.decodeUnknownSync(ProjectVcs)(row.vcs) : undefined,
     name: row.name ?? undefined,
     icon,
@@ -82,7 +83,7 @@ export function fromRow(row: Row): Info {
       updated: row.time_updated,
       initialized: row.time_initialized ?? undefined,
     },
-    sandboxes: row.sandboxes,
+    sandboxes: row.sandboxes.map(PathStorage.toPlatform),
     commands: row.commands ?? undefined,
   }
 }
@@ -275,13 +276,15 @@ export const layer = Layer.effect(
           ),
         { concurrency: "unbounded" },
       ).pipe(Effect.map((arr) => arr.filter((x): x is string => x !== undefined)))
+      const worktreeStorage = PathStorage.absolute(result.worktree)
+      const sandboxesStorage = result.sandboxes.map(PathStorage.absolute)
 
       yield* db((d) =>
         d
           .insert(ProjectTable)
           .values({
             id: result.id,
-            worktree: result.worktree,
+            worktree: worktreeStorage,
             vcs: result.vcs ?? null,
             name: result.name,
             icon_url: result.icon?.url,
@@ -290,13 +293,13 @@ export const layer = Layer.effect(
             time_created: result.time.created,
             time_updated: result.time.updated,
             time_initialized: result.time.initialized,
-            sandboxes: result.sandboxes,
+            sandboxes: sandboxesStorage,
             commands: result.commands,
           })
           .onConflictDoUpdate({
             target: ProjectTable.id,
             set: {
-              worktree: result.worktree,
+              worktree: worktreeStorage,
               vcs: result.vcs ?? null,
               name: result.name,
               icon_url: result.icon?.url,
@@ -304,7 +307,7 @@ export const layer = Layer.effect(
               icon_color: result.icon?.color,
               time_updated: result.time.updated,
               time_initialized: result.time.initialized,
-              sandboxes: result.sandboxes,
+              sandboxes: sandboxesStorage,
               commands: result.commands,
             },
           })
@@ -316,7 +319,9 @@ export const layer = Layer.effect(
           d
             .update(SessionTable)
             .set({ project_id: projectID })
-            .where(and(eq(SessionTable.project_id, ProjectID.global), eq(SessionTable.directory, data.directory)))
+            .where(
+              and(eq(SessionTable.project_id, ProjectID.global), eq(SessionTable.directory, PathStorage.absolute(data.directory))),
+            )
             .run(),
         )
       }
@@ -434,7 +439,8 @@ export const layer = Layer.effect(
       const row = yield* db((d) => d.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get())
       if (!row) throw new Error(`Project not found: ${id}`)
       const sboxes = [...row.sandboxes]
-      if (!sboxes.includes(directory)) sboxes.push(directory)
+      const directoryStorage = PathStorage.absolute(directory)
+      if (!sboxes.includes(directoryStorage)) sboxes.push(directoryStorage)
       const result = yield* db((d) =>
         d
           .update(ProjectTable)
@@ -450,7 +456,8 @@ export const layer = Layer.effect(
     const removeSandbox = Effect.fn("Project.removeSandbox")(function* (id: ProjectID, directory: string) {
       const row = yield* db((d) => d.select().from(ProjectTable).where(eq(ProjectTable.id, id)).get())
       if (!row) throw new Error(`Project not found: ${id}`)
-      const sboxes = row.sandboxes.filter((s) => s !== directory)
+      const directoryStorage = PathStorage.absolute(directory)
+      const sboxes = row.sandboxes.filter((s) => s !== directoryStorage)
       const result = yield* db((d) =>
         d
           .update(ProjectTable)
