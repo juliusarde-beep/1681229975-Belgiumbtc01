@@ -10,6 +10,16 @@ type _AbsolutePathName = Expect<ReturnType<typeof PathStorage.absolute> extends 
 type _RelativePathName = Expect<ReturnType<typeof PathStorage.relative> extends PathStorage.RelativePath ? true : false>
 type _PathName = Expect<ReturnType<typeof PathStorage.path> extends PathStorage.Path ? true : false>
 
+function withPlatform<T>(platform: NodeJS.Platform, fn: () => T) {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")
+  Object.defineProperty(process, "platform", { value: platform })
+  try {
+    return fn()
+  } finally {
+    if (original) Object.defineProperty(process, "platform", original)
+  }
+}
+
 describe("PathStorage", () => {
   test("keeps POSIX paths byte-for-byte", () => {
     if (process.platform === "win32") return
@@ -46,6 +56,14 @@ describe("PathStorage", () => {
 
     expect(() => PathStorage.absolute("src/file.ts")).toThrow()
     expect(() => PathStorage.relative("/tmp/file.ts")).toThrow()
+  })
+
+  test("accepts Windows storage absolute paths on POSIX hosts", () => {
+    withPlatform("linux", () => {
+      expect(String(PathStorage.absolute("C:/Repo/project"))).toBe("C:/Repo/project")
+      expect(String(PathStorage.absolute("C:\\Repo\\project"))).toBe("C:/Repo/project")
+      expect(String(PathStorage.path("C:/Repo/project"))).toBe("C:/Repo/project")
+    })
   })
 
   test("does not resolve Windows junctions", () => {

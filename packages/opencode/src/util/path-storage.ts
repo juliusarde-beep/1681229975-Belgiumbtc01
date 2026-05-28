@@ -8,12 +8,16 @@ export type RelativePath = string & { readonly [RelativeBrand]: "PathStorage.Rel
 export type Path = AbsolutePath | RelativePath
 
 function storagePath(input: string) {
-  if (process.platform !== "win32") return input
+  if (process.platform !== "win32" && !isWindowsRawAbsolutePath(input)) return input
   return input.replaceAll("\\", "/")
 }
 
 function isAbsolute(input: string) {
-  return process.platform === "win32" ? nodePath.win32.isAbsolute(input) : nodePath.posix.isAbsolute(input)
+  return nodePath.posix.isAbsolute(input) || isWindowsStoragePath(input)
+}
+
+function isWindowsRawAbsolutePath(input: string) {
+  return /^[A-Za-z]:[\\/]/.test(input) || input.startsWith("\\\\")
 }
 
 function isWindowsStoragePath(input: string) {
