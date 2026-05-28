@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, mock } from "bun:test"
-import { NodeServices } from "@effect/platform-node"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { registerAdapter } from "../../src/control-plane/adapters"
-import { WorkspaceID } from "../../src/control-plane/schema"
+import { WorkspaceV2 } from "@opencode-ai/core/workspace"
 import type { WorkspaceAdapter } from "../../src/control-plane/types"
 import { Workspace } from "../../src/control-plane/workspace"
 import { WorkspacePaths } from "../../src/server/routes/instance/httpapi/groups/workspace"
 import { EventPaths } from "../../src/server/routes/instance/httpapi/groups/event"
 import { Session } from "@/session/session"
+import { Database } from "@opencode-ai/core/database/database"
 import * as Log from "@opencode-ai/core/util/log"
 import { Server } from "../../src/server/server"
 import { resetDatabase } from "../fixture/db"
@@ -19,8 +19,8 @@ import { InstanceBootstrap } from "../../src/project/bootstrap"
 import { InstanceStore } from "../../src/project/instance-store"
 import { Project } from "../../src/project/project"
 import { InstancePaths } from "../../src/server/routes/instance/httpapi/groups/instance"
-import { WorkspaceRef } from "../../src/effect/instance-ref"
 import { testEffect } from "../lib/effect"
+import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
 
 void Log.init({ print: false })
 
@@ -29,14 +29,25 @@ const workspaceLayer = Workspace.defaultLayer.pipe(
   Layer.provide(InstanceStore.defaultLayer),
   Layer.provide(InstanceBootstrap.defaultLayer),
 )
-const it = testEffect(Layer.mergeAll(NodeServices.layer, Project.defaultLayer, Session.defaultLayer, workspaceLayer))
+const it = testEffect(
+  Layer.mergeAll(
+    Project.defaultLayer,
+    Session.defaultLayer,
+    workspaceLayer,
+    InstanceStore.defaultLayer.pipe(Layer.provide(InstanceBootstrap.defaultLayer)),
+    Database.defaultLayer,
+    httpApiLayer,
+  ),
+)
 
 function request(path: string, directory: string, init: RequestInit = {}) {
-  return Effect.promise(() => {
-    const headers = new Headers(init.headers)
-    headers.set("x-opencode-directory", directory)
-    return Promise.resolve(Server.Default().app.request(path, { ...init, headers }))
-  })
+  return requestInDirectory(path, directory, init)
+}
+
+function requestDefault(path: string, directory: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers)
+  headers.set("x-opencode-directory", directory)
+  return Effect.promise(() => Promise.resolve(Server.Default().app.request(path, { ...init, headers })))
 }
 
 function localAdapter(directory: string): WorkspaceAdapter {
@@ -180,17 +191,17 @@ describe("workspace HttpApi", () => {
       ])
 
       expect(adapters.status).toBe(200)
-      expect(yield* Effect.promise(() => adapters.json())).toContainEqual({
+      expect(yield* adapters.json).toContainEqual({
         type: "worktree",
         name: "Worktree",
         description: "Create a git worktree",
       })
 
       expect(workspaces.status).toBe(200)
-      expect(yield* Effect.promise(() => workspaces.json())).toEqual([])
+      expect(yield* workspaces.json).toEqual([])
 
       expect(status.status).toBe(200)
-      expect(yield* Effect.promise(() => status.json())).toEqual([])
+      expect(yield* status.json).toEqual([])
     }),
   )
 
@@ -207,7 +218,7 @@ describe("workspace HttpApi", () => {
         body: JSON.stringify({ type: "local-test", branch: null }),
       })
       expect(created.status).toBe(200)
-      const workspace = (yield* Effect.promise(() => created.json())) as Workspace.Info
+      const workspace = (yield* created.json) as Workspace.Info
       expect(workspace).toMatchObject({ type: "local-test", name: "local-test" })
 
       const session = yield* Session.use.create({}).pipe(provideInstance(dir))
@@ -220,11 +231,11 @@ describe("workspace HttpApi", () => {
 
       const removed = yield* request(WorkspacePaths.remove.replace(":id", workspace.id), dir, { method: "DELETE" })
       expect(removed.status).toBe(200)
-      expect(yield* Effect.promise(() => removed.json())).toMatchObject({ id: workspace.id })
+      expect(yield* removed.json).toMatchObject({ id: workspace.id })
 
       const listed = yield* request(WorkspacePaths.list, dir)
       expect(listed.status).toBe(200)
-      expect(yield* Effect.promise(() => listed.json())).toEqual([])
+      expect(yield* listed.json).toEqual([])
     }),
   )
 
@@ -240,7 +251,7 @@ describe("workspace HttpApi", () => {
 
       expect(response.status).toBe(204)
       const listed = yield* request(WorkspacePaths.list, dir)
-      expect(yield* Effect.promise(() => listed.json())).toMatchObject([
+      expect(yield* listed.json).toMatchObject([
         {
           type,
           name: "listed-test",
@@ -256,7 +267,7 @@ describe("workspace HttpApi", () => {
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })
       const session = yield* Session.use.create({}).pipe(provideInstance(dir))
-      const workspaceID = WorkspaceID.ascending("wrk_missing_warp")
+      const workspaceID = WorkspaceV2.ID.ascending("wrk_missing_warp")
 
       const response = yield* request(WorkspacePaths.warp, dir, {
         method: "POST",
@@ -265,7 +276,7 @@ describe("workspace HttpApi", () => {
       })
 
       expect(response.status).toBe(404)
-      expect(yield* Effect.promise(() => response.json())).toEqual({
+      expect(yield* response.json).toEqual({
         name: "NotFoundError",
         data: { message: `Workspace not found: ${workspaceID}` },
       })
@@ -286,7 +297,7 @@ describe("workspace HttpApi", () => {
       })
 
       expect(created.status).toBe(200)
-      expect((yield* Effect.promise(() => created.json())) as Workspace.Info).toMatchObject({
+      expect((yield* created.json) as Workspace.Info).toMatchObject({
         type: "local-test",
         name: "local-test",
       })
@@ -298,7 +309,7 @@ describe("workspace HttpApi", () => {
       Flag.OPENCODE_EXPERIMENTAL_WORKSPACES = true
       const dir = yield* tmpdirScoped({ git: true })
 
-      const created = yield* request(WorkspacePaths.list, dir, {
+      const created = yield* requestDefault(WorkspacePaths.list, dir, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ type: "worktree", branch: null }),
@@ -323,7 +334,7 @@ describe("workspace HttpApi", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ type: "local-target", branch: null }),
       })
-      const workspace = (yield* Effect.promise(() => created.json())) as Workspace.Info
+      const workspace = (yield* created.json) as Workspace.Info
 
       const url = new URL(`http://localhost${InstancePaths.path}`)
       url.searchParams.set("workspace", workspace.id)
@@ -331,7 +342,7 @@ describe("workspace HttpApi", () => {
       const response = yield* request(url.toString(), dir)
 
       expect(response.status).toBe(200)
-      expect(yield* Effect.promise(() => response.json())).toMatchObject({ directory: workspaceDir })
+      expect(yield* response.json).toMatchObject({ directory: workspaceDir })
       yield* request(WorkspacePaths.remove.replace(":id", workspace.id), dir, { method: "DELETE" })
     }),
   )
@@ -374,7 +385,7 @@ describe("workspace HttpApi", () => {
           "x-target-auth": "secret",
         }),
       )
-      const created = yield* request(WorkspacePaths.list, dir, {
+      const created = yield* requestDefault(WorkspacePaths.list, dir, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ type: "remote-target", branch: null }),
@@ -386,7 +397,7 @@ describe("workspace HttpApi", () => {
       url.searchParams.set("keep", "yes")
 
       try {
-        const response = yield* request(url.toString(), dir, {
+        const response = yield* requestDefault(url.toString(), dir, {
           method: "PATCH",
           headers: {
             "accept-encoding": "br",
@@ -429,7 +440,7 @@ describe("workspace HttpApi", () => {
         expect(proxied.some((item) => new URL(item.url).pathname === "/base/event")).toBe(true)
       } finally {
         void remote.stop(true)
-        yield* request(WorkspacePaths.remove.replace(":id", workspace.id), dir, { method: "DELETE" })
+        yield* requestDefault(WorkspacePaths.remove.replace(":id", workspace.id), dir, { method: "DELETE" })
       }
     }),
   )
@@ -453,18 +464,23 @@ describe("workspace HttpApi", () => {
         "remote-session-target",
         remoteAdapter(path.join(dir, ".remote-session"), `http://127.0.0.1:${remote.port}/base`),
       )
-      const created = yield* request(WorkspacePaths.list, dir, {
+      const created = yield* requestDefault(WorkspacePaths.list, dir, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ type: "remote-session-target", branch: null }),
       })
       const workspace = (yield* Effect.promise(() => created.json())) as Workspace.Info
-      const session = yield* Session.use
-        .create()
-        .pipe(Effect.provideService(WorkspaceRef, workspace.id), provideInstance(dir))
+      const sessionResponse = yield* requestDefault("/session", dir, { method: "POST" })
+      const session = (yield* Effect.promise(() => sessionResponse.json())) as Session.Info
+      const warped = yield* requestDefault(WorkspacePaths.warp, dir, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: workspace.id, sessionID: session.id }),
+      })
+      expect(warped.status).toBe(204)
 
       try {
-        const response = yield* request(`http://localhost/session/${session.id}/message`, dir, {
+        const response = yield* requestDefault(`http://localhost/session/${session.id}/message`, dir, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ parts: [{ type: "text", text: "hello" }] }),
@@ -481,7 +497,7 @@ describe("workspace HttpApi", () => {
         ])
       } finally {
         void remote.stop(true)
-        yield* request(WorkspacePaths.remove.replace(":id", workspace.id), dir, { method: "DELETE" })
+        yield* requestDefault(WorkspacePaths.remove.replace(":id", workspace.id), dir, { method: "DELETE" })
       }
     }),
   )
