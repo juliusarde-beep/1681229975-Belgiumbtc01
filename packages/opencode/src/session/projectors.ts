@@ -10,6 +10,7 @@ import { SessionTable, MessageTable, PartTable } from "./session.sql"
 import { WorkspaceTable } from "@/control-plane/workspace.sql"
 import { Log } from "@opencode-ai/core/util/log"
 import nextProjectors from "./projectors-next"
+import * as PathStorage from "@/util/path-storage"
 
 const log = Log.create({ service: "session.projector" })
 
@@ -64,14 +65,18 @@ function grab<T extends object, K1 extends keyof T, X>(
 }
 
 export function toPartialRow(info: DeepPartial<Session.Info>) {
+  const directory = grab(info, "directory")
+  const sessionPath = grab(info, "path")
+  const directoryStorage = typeof directory === "string" ? PathStorage.absolute(directory) : directory
+  const pathStorage = typeof sessionPath === "string" ? PathStorage.path(sessionPath) : sessionPath
   const obj = {
     id: grab(info, "id"),
     project_id: grab(info, "projectID"),
     workspace_id: grab(info, "workspaceID"),
     parent_id: grab(info, "parentID"),
     slug: grab(info, "slug"),
-    directory: grab(info, "directory"),
-    path: grab(info, "path"),
+    directory: directoryStorage,
+    path: pathStorage,
     title: grab(info, "title"),
     version: grab(info, "version"),
     share_url: grab(info, "share", (v) => grab(v, "url")),

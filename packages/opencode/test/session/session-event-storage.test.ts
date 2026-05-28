@@ -10,6 +10,7 @@ import { Storage } from "@/storage/storage"
 import { Database } from "@/storage/db"
 import { SyncEvent } from "@/sync"
 import { EventTable } from "@/sync/event.sql"
+import { SessionTable } from "@/session/session.sql"
 import { eq } from "drizzle-orm"
 import { disposeAllInstances, provideInstance, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -42,6 +43,40 @@ describe("session event storage", () => {
 
         expect(info?.directory).toBe(directory.replaceAll("\\", "/"))
         expect(info?.path).toBe("packages/api")
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "projects replayed session update paths with storage path invariants",
+    () =>
+      Effect.gen(function* () {
+        if (process.platform !== "win32") return
+
+        const created = yield* Session.use.create({ title: "event-update-storage" })
+        yield* SyncEvent.use.replay({
+          id: "evt_update_path_storage",
+          aggregateID: created.id,
+          seq: 1,
+          type: SyncEvent.versionedType(Session.Event.Updated.type, Session.Event.Updated.version),
+          data: {
+            sessionID: created.id,
+            info: {
+              directory: "C:\\Repos\\Thing\\packages\\api",
+              path: "packages\\api",
+            },
+          },
+        })
+
+        const row = Database.use((db) => ({
+          event: db.select({ data: EventTable.data }).from(EventTable).where(eq(EventTable.id, "evt_update_path_storage")).get(),
+          session: db.select().from(SessionTable).where(eq(SessionTable.id, created.id)).get(),
+        }))
+        const info = (row.event?.data as { info?: { directory?: string; path?: string } } | undefined)?.info
+
+        expect(info).toEqual({ directory: "C:/Repos/Thing/packages/api", path: "packages/api" })
+        expect(String(row.session?.directory)).toBe("C:/Repos/Thing/packages/api")
+        expect(String(row.session?.path)).toBe("packages/api")
       }),
     { git: true },
   )
