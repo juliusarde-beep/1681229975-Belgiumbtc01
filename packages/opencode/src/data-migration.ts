@@ -181,7 +181,7 @@ function normalizeStoragePathRows() {
 
     for (const row of db.select().from(SessionTable).all()) {
       const directory = PathStorage.absolute(row.directory)
-      const sessionPath = row.path === null ? null : PathStorage.relative(row.path)
+      const sessionPath = row.path === null ? null : PathStorage.path(row.path)
       if (directory === row.directory && sessionPath === row.path) continue
       db.update(SessionTable)
         .set({ directory, path: sessionPath, time_updated: sql`${SessionTable.time_updated}` })
@@ -208,7 +208,7 @@ function normalizeEventPathData(data: Record<string, unknown>) {
   if (!info) return data
 
   const directory = typeof info.directory === "string" ? PathStorage.absolute(info.directory) : info.directory
-  const eventPath = typeof info.path === "string" ? PathStorage.relative(info.path) : info.path
+  const eventPath = typeof info.path === "string" ? PathStorage.path(info.path) : info.path
   if (directory === info.directory && eventPath === info.path) return data
 
   return { ...data, info: { ...info, directory, path: eventPath } }

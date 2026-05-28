@@ -210,8 +210,8 @@ export const layer = Layer.effect(
         if (input.path)
           conditions.push(
             or(
-              eq(SessionTable.path, PathStorage.relative(input.path)),
-              like(SessionTable.path, `${PathStorage.relative(input.path)}/%`),
+              eq(SessionTable.path, PathStorage.path(input.path)),
+              like(SessionTable.path, `${PathStorage.path(input.path)}/%`),
             )!,
           )
         if (input.workspaceID) conditions.push(eq(SessionTable.workspace_id, input.workspaceID))

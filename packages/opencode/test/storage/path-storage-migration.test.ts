@@ -28,7 +28,7 @@ describe("path storage data migration", () => {
         )
         db.$client.run(
           "INSERT INTO session (id, project_id, slug, directory, path, title, version, time_created, time_updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          ["ses_path", "project_path", "path", "Z:\\Repo\\Thing\\packages\\api", "packages\\api", "Path", "test", 3, 4],
+          ["ses_path", "project_path", "path", "Z:\\Repo\\Thing\\packages\\api", "D:\\Other\\Project", "Path", "test", 3, 4],
         )
         db.insert(EventSequenceTable).values({ aggregate_id: "ses_path", seq: 0 }).run()
         db.$client.run("INSERT INTO event (id, aggregate_id, seq, type, data) VALUES (?, ?, ?, ?, ?)", [
@@ -68,7 +68,7 @@ describe("path storage data migration", () => {
       expect(rows.project?.time_updated).toBe(2)
       expect(rows.project?.sandboxes.map(String)).toEqual(["Z:/Repo/Thing/sandbox"])
       expect(String(rows.session?.directory)).toBe("Z:/Repo/Thing/packages/api")
-      expect(String(rows.session?.path)).toBe("packages/api")
+      expect(String(rows.session?.path)).toBe("D:/Other/Project")
       expect(rows.session?.time_updated).toBe(4)
       expect((rows.event?.data as { info?: unknown } | undefined)?.info).toEqual({
         directory: "Z:/Repo/Thing/packages/api",

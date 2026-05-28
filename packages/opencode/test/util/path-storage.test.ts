@@ -8,6 +8,7 @@ import * as PathStorage from "@/util/path-storage"
 type Expect<T extends true> = T
 type _AbsolutePathName = Expect<ReturnType<typeof PathStorage.absolute> extends PathStorage.AbsolutePath ? true : false>
 type _RelativePathName = Expect<ReturnType<typeof PathStorage.relative> extends PathStorage.RelativePath ? true : false>
+type _PathName = Expect<ReturnType<typeof PathStorage.path> extends PathStorage.Path ? true : false>
 
 describe("PathStorage", () => {
   test("keeps POSIX paths byte-for-byte", () => {
@@ -27,6 +28,8 @@ describe("PathStorage", () => {
     expect(String(PathStorage.absolute("\\\\?\\Z:\\Thing"))).toBe("//?/Z:/Thing")
     expect(String(PathStorage.absolute("\\\\?\\UNC\\server\\share\\Thing"))).toBe("//?/UNC/server/share/Thing")
     expect(String(PathStorage.relative("packages\\api"))).toBe("packages/api")
+    expect(String(PathStorage.path("packages\\api"))).toBe("packages/api")
+    expect(String(PathStorage.path("D:\\Repo"))).toBe("D:/Repo")
     expect(PathStorage.toPlatform(PathStorage.absolute("/"))).toBe("/")
     expect(PathStorage.toPlatform(PathStorage.absolute("/tmp/project"))).toBe("/tmp/project")
     expect(PathStorage.toPlatform(PathStorage.absolute("Z:\\Thing"))).toBe("Z:\\Thing")

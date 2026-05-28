@@ -173,7 +173,7 @@ const runImport = Effect.fn("Cli.import.body")(function* (file: string, ctx: Ins
     ...exportData.info,
     projectID: ctx.project.id,
     directory: ctx.directory,
-    path: PathStorage.relative(path.relative(path.resolve(ctx.worktree), ctx.directory)),
+    path: PathStorage.path(path.relative(path.resolve(ctx.worktree), ctx.directory)),
   }) as Session.Info
   const row = Session.toRow(info)
   Database.use((db) =>

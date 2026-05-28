@@ -120,7 +120,7 @@ export function toRow(info: Info) {
     parent_id: info.parentID,
     slug: info.slug,
     directory: PathStorage.absolute(info.directory),
-    path: info.path === undefined ? undefined : PathStorage.relative(info.path),
+    path: info.path === undefined ? undefined : PathStorage.path(info.path),
     title: info.title,
     agent: info.agent,
     model: info.model,
@@ -156,7 +156,7 @@ function getForkedTitle(title: string): string {
 }
 
 function sessionPath(worktree: string, cwd: string) {
-  return PathStorage.relative(path.relative(path.resolve(worktree), cwd))
+  return PathStorage.path(path.relative(path.resolve(worktree), cwd))
 }
 
 const Summary = Schema.Struct({
@@ -902,7 +902,7 @@ function* listByProject(
   }
   if (input.path !== undefined) {
     if (input.path) {
-      const path = PathStorage.relative(input.path)
+      const path = PathStorage.path(input.path)
       const conds = [eq(SessionTable.path, path), like(SessionTable.path, `${path}/%`)]
 
       conditions.push(

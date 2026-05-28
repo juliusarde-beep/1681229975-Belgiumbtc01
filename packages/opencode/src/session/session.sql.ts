@@ -26,7 +26,7 @@ export const SessionTable = sqliteTable(
     parent_id: text().$type<SessionID>(),
     slug: text().notNull(),
     directory: text().notNull().$type<PathStorage.AbsolutePath>(),
-    path: text().$type<PathStorage.RelativePath>(),
+    path: text().$type<PathStorage.Path>(),
     title: text().notNull(),
     version: text().notNull(),
     share_url: text(),

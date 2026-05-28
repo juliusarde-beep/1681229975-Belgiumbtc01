@@ -21,4 +21,21 @@ describe("Session.toRow", () => {
     expect(String(row.directory)).toBe("C:/Repo/packages/api")
     expect(String(row.path)).toBe("packages/api")
   })
+
+  test("stores global cross-drive session paths when relative path is absolute", () => {
+    if (process.platform !== "win32") return
+
+    const row = Session.toRow({
+      id: SessionID.make("ses_global_cross_drive"),
+      slug: "global-cross-drive",
+      projectID: ProjectID.global,
+      directory: "D:\\Repo",
+      path: "D:\\Repo",
+      title: "Global Cross Drive",
+      version: "test",
+      time: { created: 1, updated: 1 },
+    })
+
+    expect(String(row.path)).toBe("D:/Repo")
+  })
 })

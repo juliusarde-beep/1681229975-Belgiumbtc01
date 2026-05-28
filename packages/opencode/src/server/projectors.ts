@@ -31,7 +31,7 @@ export function initProjectors() {
           info: {
             ...payload.info,
             directory: PathStorage.absolute(payload.info.directory),
-            path: payload.info.path === undefined ? undefined : PathStorage.relative(payload.info.path),
+            path: payload.info.path === undefined ? undefined : PathStorage.path(payload.info.path),
           },
         }
       }
@@ -45,7 +45,7 @@ export function initProjectors() {
               typeof payload.info.directory === "string"
                 ? PathStorage.absolute(payload.info.directory)
                 : payload.info.directory,
-            path: typeof payload.info.path === "string" ? PathStorage.relative(payload.info.path) : payload.info.path,
+            path: typeof payload.info.path === "string" ? PathStorage.path(payload.info.path) : payload.info.path,
           },
         }
       }
