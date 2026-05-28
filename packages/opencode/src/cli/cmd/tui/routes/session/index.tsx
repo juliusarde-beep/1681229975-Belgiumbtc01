@@ -314,6 +314,7 @@ export function Session() {
     if (seeded || !route.prompt || !r) return
     seeded = true
     r.set(route.prompt)
+    if (route.autoSubmit && route.prompt.input) r.submit()
   }
   const keymap = useOpencodeKeymap()
   const dialog = useDialog()
