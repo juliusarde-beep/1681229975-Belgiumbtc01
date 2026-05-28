@@ -1000,7 +1000,7 @@ export function* listGlobal(input?: {
       projects.set(item.id, {
         id: item.id,
         name: item.name ?? undefined,
-        worktree: item.worktree,
+        worktree: PathStorage.toPlatform(item.worktree),
       })
     }
   }
