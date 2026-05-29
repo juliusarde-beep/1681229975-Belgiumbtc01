@@ -1307,6 +1307,52 @@ test("config parser preserves permission order while rejecting unknown top-level
   }
 })
 
+test("tool_output accepts thresholds or disables truncation", () => {
+  expect(ConfigParse.schema(Config.Info, { tool_output: false }, "test").tool_output).toBe(false)
+  expect(
+    ConfigParse.schema(Config.Info, { tool_output: { max_lines: 200, max_bytes: 8192 } }, "test").tool_output,
+  ).toEqual({
+    max_lines: 200,
+    max_bytes: 8192,
+  })
+})
+
+it.effect("project tool_output limits replace disabled global truncation", () =>
+  withConfigTree(
+    {
+      global: { tool_output: false },
+      project: { tool_output: { max_lines: 200 } },
+    },
+    Effect.gen(function* () {
+      expect((yield* Config.use.get()).tool_output).toEqual({ max_lines: 200 })
+    }),
+  ),
+)
+
+it.effect("project disabled tool_output replaces global limits", () =>
+  withConfigTree(
+    {
+      global: { tool_output: { max_lines: 200, max_bytes: 8192 } },
+      project: { tool_output: false },
+    },
+    Effect.gen(function* () {
+      expect((yield* Config.use.get()).tool_output).toBe(false)
+    }),
+  ),
+)
+
+it.effect("enabled tool_output limits still merge across layers", () =>
+  withConfigTree(
+    {
+      global: { tool_output: { max_bytes: 8192 } },
+      project: { tool_output: { max_lines: 200 } },
+    },
+    Effect.gen(function* () {
+      expect((yield* Config.use.get()).tool_output).toEqual({ max_bytes: 8192, max_lines: 200 })
+    }),
+  ),
+)
+
 // MCP config merging tests
 
 it.instance("project config can override MCP server enabled status", () =>
