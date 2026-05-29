@@ -15,7 +15,7 @@ import { ProjectID } from "@/project/schema"
 import { ProjectTable } from "@/project/project.sql"
 import { Session as SessionNs } from "@/session/session"
 import { SessionID } from "@/session/schema"
-import { SessionTable } from "@/session/session.sql"
+import { SessionMessageTable, SessionTable } from "@/session/session.sql"
 import { SyncEvent } from "@/sync"
 import { EventSequenceTable } from "@/sync/event.sql"
 import { resetDatabase } from "../fixture/db"
@@ -1399,6 +1399,193 @@ describe("workspace sync state", () => {
     })
   })
 
+  it.live("sync history decodes a serialized next event before projection", () => {
+    let historySessionID: SessionID | undefined
+    let historyNextSeq = 0
+    return Effect.gen(function* () {
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const url = new URL(req.url, "http://localhost")
+          if (url.pathname === "/history-decoded-next/global/event") {
+            return HttpServerResponse.fromWeb(eventStreamResponse())
+          }
+          if (url.pathname === "/history-decoded-next/sync/history") {
+            return HttpServerResponse.fromWeb(
+              Response.json([
+                {
+                  id: `evt_${unique("history-decoded-agent")}`,
+                  aggregate_id: historySessionID!,
+                  seq: historyNextSeq,
+                  type: "session.next.agent.switched.1",
+                  data: {
+                    sessionID: historySessionID!,
+                    timestamp: "2026-05-26T21:48:56.202Z",
+                    agent: "build",
+                  },
+                },
+              ]),
+            )
+          }
+          return HttpServerResponse.text("unexpected", { status: 500 })
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessionSvc = yield* SessionNs.Service
+            const instance = yield* requireInstance
+            const type = unique("history-decoded-next")
+            const info = workspaceInfo(instance.project.id, type)
+            insertWorkspace(info)
+            registerAdapter(instance.project.id, type, remoteAdapter(`${url}/history-decoded-next`).adapter)
+            const session = yield* sessionSvc.create({})
+            attachSessionToWorkspace(session.id, info.id)
+            historySessionID = session.id
+            historyNextSeq = (sessionSequence(session.id) ?? -1) + 1
+
+            yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+            yield* eventuallyEffect(
+              Effect.gen(function* () {
+                expect(sessionSequence(session.id)).toBe(historyNextSeq)
+                expect((yield* sessionSvc.get(session.id).pipe(Effect.orDie)).agent).toBe("build")
+              }),
+            )
+            yield* workspace.remove(info.id)
+          }),
+        { git: true },
+      )
+    })
+  })
+
+  it.live("sync history projects serialized tool progress before subsequent legacy events", () => {
+    let historySessionID: SessionID | undefined
+    let historyNextSeq = 0
+    return Effect.gen(function* () {
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const url = new URL(req.url, "http://localhost")
+          if (url.pathname === "/history-next/global/event") return HttpServerResponse.fromWeb(eventStreamResponse())
+          if (url.pathname === "/history-next/sync/history") {
+            return HttpServerResponse.fromWeb(
+              Response.json([
+                {
+                  id: `evt_${unique("history-next-step")}`,
+                  aggregate_id: historySessionID!,
+                  seq: historyNextSeq,
+                  type: "session.next.step.started.1",
+                  data: {
+                    sessionID: historySessionID!,
+                    timestamp: "2026-05-26T21:48:56.202Z",
+                    agent: "build",
+                    model: { id: "model", providerID: "provider", variant: "default" },
+                  },
+                },
+                {
+                  id: `evt_${unique("history-tool-input")}`,
+                  aggregate_id: historySessionID!,
+                  seq: historyNextSeq + 1,
+                  type: "session.next.tool.input.started.1",
+                  data: {
+                    sessionID: historySessionID!,
+                    timestamp: "2026-05-26T21:48:57.202Z",
+                    callID: "call_history",
+                    name: "bash",
+                  },
+                },
+                {
+                  id: `evt_${unique("history-tool-called")}`,
+                  aggregate_id: historySessionID!,
+                  seq: historyNextSeq + 2,
+                  type: "session.next.tool.called.1",
+                  data: {
+                    sessionID: historySessionID!,
+                    timestamp: "2026-05-26T21:48:58.202Z",
+                    callID: "call_history",
+                    tool: "bash",
+                    input: { command: "pwd" },
+                    provider: { executed: true },
+                  },
+                },
+                {
+                  id: `evt_${unique("history-tool-progress")}`,
+                  aggregate_id: historySessionID!,
+                  seq: historyNextSeq + 3,
+                  type: "session.next.tool.progress.1",
+                  data: {
+                    sessionID: historySessionID!,
+                    timestamp: "2026-05-26T21:48:59.202Z",
+                    callID: "call_history",
+                    structured: { phase: "running" },
+                    content: [{ type: "text", text: "halfway" }],
+                  },
+                },
+                {
+                  id: `evt_${unique("history-after-next")}`,
+                  aggregate_id: historySessionID!,
+                  seq: historyNextSeq + 4,
+                  type: sessionUpdatedType(),
+                  data: { sessionID: historySessionID!, info: { title: "after next history" } },
+                },
+              ]),
+            )
+          }
+          return HttpServerResponse.text("unexpected", { status: 500 })
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessionSvc = yield* SessionNs.Service
+            const instance = yield* requireInstance
+            const type = unique("history-next-replay")
+            const info = workspaceInfo(instance.project.id, type)
+            insertWorkspace(info)
+            registerAdapter(instance.project.id, type, remoteAdapter(`${url}/history-next`).adapter)
+            const session = yield* sessionSvc.create({ title: "before next history" })
+            attachSessionToWorkspace(session.id, info.id)
+            historySessionID = session.id
+            historyNextSeq = (sessionSequence(session.id) ?? -1) + 1
+
+            yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+            yield* eventuallyEffect(
+              Effect.gen(function* () {
+                expect(sessionSequence(session.id)).toBe(historyNextSeq + 4)
+                expect(yield* sessionSvc.get(session.id).pipe(Effect.orDie)).toMatchObject({
+                  title: "after next history",
+                })
+                expect(
+                  Database.use((db) =>
+                    db.select().from(SessionMessageTable).where(eq(SessionMessageTable.session_id, session.id)).get(),
+                  )?.data,
+                ).toMatchObject({
+                  content: [
+                    {
+                      type: "tool",
+                      state: {
+                        status: "running",
+                        structured: { phase: "running" },
+                        content: [{ type: "text", text: "halfway" }],
+                      },
+                    },
+                  ],
+                })
+              }),
+            )
+            yield* workspace.remove(info.id)
+          }),
+        { git: true },
+      )
+    })
+  })
+
   it.live("SSE forwards non-heartbeat events and ignores heartbeats", () =>
     Effect.gen(function* () {
       yield* HttpServer.serveEffect()(
@@ -1471,7 +1658,7 @@ describe("workspace sync state", () => {
     }),
   )
 
-  it.live("SSE sync events are replayed and forwarded", () => {
+  it.live("SSE serialized next events are replayed and forwarded", () => {
     let sseSessionID: SessionID | undefined
     let sseNextSeq = 0
     return Effect.gen(function* () {
@@ -1492,8 +1679,12 @@ describe("workspace sync state", () => {
                         id: `evt_${unique("sse")}`,
                         aggregateID: sseSessionID!,
                         seq: sseNextSeq,
-                        type: sessionUpdatedType(),
-                        data: { sessionID: sseSessionID!, info: { title: "from sse" } },
+                        type: "session.next.agent.switched.1",
+                        data: {
+                          sessionID: sseSessionID!,
+                          timestamp: "2026-05-26T21:48:58.202Z",
+                          agent: "build",
+                        },
                       },
                     },
                   },
@@ -1527,7 +1718,8 @@ describe("workspace sync state", () => {
 
               yield* eventuallyEffect(
                 Effect.gen(function* () {
-                  expect((yield* sessionSvc.get(session.id).pipe(Effect.orDie)).title).toBe("from sse")
+                  expect(sessionSequence(session.id)).toBe(sseNextSeq)
+                  expect((yield* sessionSvc.get(session.id).pipe(Effect.orDie)).agent).toBe("build")
                 }),
               )
               expect(

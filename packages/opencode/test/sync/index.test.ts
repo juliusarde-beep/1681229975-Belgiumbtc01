@@ -1,4 +1,4 @@
-import { describe, expect, beforeEach, afterAll } from "bun:test"
+import { describe, expect, beforeEach, afterAll, test } from "bun:test"
 import { provideTmpdirInstance } from "../fixture/fixture"
 import { Deferred, Effect, Layer, Schema } from "effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -7,10 +7,12 @@ import { GlobalBus, type GlobalEvent } from "../../src/bus/global"
 import { SyncEvent } from "../../src/sync"
 import { Database, eq } from "@/storage/db"
 import { EventSequenceTable, EventTable } from "../../src/sync/event.sql"
-import { MessageID } from "../../src/session/schema"
+import { MessageID, SessionID } from "../../src/session/schema"
 import { initProjectors } from "../../src/server/projectors"
 import { awaitWithTimeout, testEffect } from "../lib/effect"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { EventV2 } from "@opencode-ai/core/event"
+import nextProjectors from "../../src/session/projectors-next"
 
 const it = testEffect(
   Layer.mergeAll(
@@ -21,6 +23,27 @@ const it = testEffect(
     CrossSpawnSpawner.defaultLayer,
   ),
 )
+
+describe("session next projectors", () => {
+  test("covers every versioned next session event", () => {
+    const definitions = EventV2.registry
+      .values()
+      .flatMap((definition) =>
+        definition.type.startsWith("session.next.") &&
+        definition.version !== undefined &&
+        definition.aggregate !== undefined
+          ? [SyncEvent.versionedType(definition.type, definition.version)]
+          : [],
+      )
+      .toArray()
+      .sort()
+    const projected = nextProjectors
+      .map(([definition]) => SyncEvent.versionedType(definition.type, definition.version))
+      .sort()
+
+    expect(projected).toEqual(definitions)
+  })
+})
 
 beforeEach(() => {
   Database.close()
@@ -239,6 +262,58 @@ describe("SyncEvent", () => {
             }),
             /Unknown event type/,
           )
+        }),
+      ),
+    )
+
+    it.live(
+      "does not advance sequence when serialized next event data cannot decode",
+      provideTmpdirInstance(() =>
+        Effect.gen(function* () {
+          SyncEvent.reset()
+          initProjectors()
+          const id = SessionID.descending("ses_invalid_timestamp")
+
+          const exit = yield* Effect.exit(
+            SyncEvent.use.replay({
+              id: "evt_bad_next",
+              type: "session.next.agent.switched.1",
+              seq: 0,
+              aggregateID: id,
+              data: { sessionID: id, timestamp: "not-a-timestamp", agent: "build" },
+            }),
+          )
+
+          expect(exit._tag).toBe("Failure")
+          expect(Database.use((db) => db.select().from(EventSequenceTable).all())).toEqual([])
+          expect(Database.use((db) => db.select().from(EventTable).all())).toEqual([])
+        }),
+      ),
+    )
+
+    it.live(
+      "does not project or advance a replay event with mismatched aggregate data",
+      provideTmpdirInstance(() =>
+        Effect.gen(function* () {
+          SyncEvent.reset()
+          initProjectors()
+          const envelope = SessionID.descending("ses_replay_envelope")
+          const data = SessionID.descending("ses_replay_data")
+
+          const exit = yield* Effect.exit(
+            SyncEvent.use.replay({
+              id: "evt_mismatched_aggregate",
+              type: "session.next.agent.switched.1",
+              seq: 0,
+              aggregateID: envelope,
+              data: { sessionID: data, timestamp: "2026-05-26T21:48:56.202Z", agent: "build" },
+            }),
+          )
+
+          expect(exit._tag).toBe("Failure")
+          expect(String(exit._tag === "Failure" ? exit.cause : "")).toContain("Aggregate mismatch")
+          expect(Database.use((db) => db.select().from(EventSequenceTable).all())).toEqual([])
+          expect(Database.use((db) => db.select().from(EventTable).all())).toEqual([])
         }),
       ),
     )
