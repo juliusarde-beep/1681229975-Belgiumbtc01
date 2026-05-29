@@ -2092,10 +2092,13 @@ function Task(props: ToolProps<typeof TaskTool>) {
   const { navigate } = useRoute()
   const sync = useSync()
   const dialog = useDialog()
+  const [sessionMissing, setSessionMissing] = createSignal(false)
 
   onMount(() => {
     if (props.metadata.sessionId && !sync.data.message[props.metadata.sessionId]?.length)
-      void sync.session.sync(props.metadata.sessionId)
+      sync.session.sync(props.metadata.sessionId).catch(() => {
+        setSessionMissing(true)
+      })
   })
 
   const messages = createMemo(() => sync.data.message[props.metadata.sessionId ?? ""] ?? [])
@@ -2163,13 +2166,18 @@ function Task(props: ToolProps<typeof TaskTool>) {
       complete={props.input.description}
       pending="Delegating..."
       part={props.part}
-      onClick={() => {
-        if (props.metadata.sessionId) {
-          navigate({ type: "session", sessionID: props.metadata.sessionId })
-        }
-        const status = retry()
-        if (status) void DialogAlert.show(dialog, "Retry Error", status.message)
-      }}
+      onClick={
+        props.metadata.sessionId && !sessionMissing()
+          ? () => {
+              const sessionID = props.metadata.sessionId
+              if (sessionID) {
+                navigate({ type: "session", sessionID })
+                const status = retry()
+                if (status) void DialogAlert.show(dialog, "Retry Error", status.message)
+              }
+            }
+          : undefined
+      }
     >
       {content()}
     </InlineTool>
