@@ -630,6 +630,8 @@ function providerMeta(metadata: Record<string, any> | undefined) {
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
   input: WithParts[],
   model: Provider.Model,
+  // Keep this inline with the Promise wrapper below so call sites can see
+  // conversion-only options without following a separate type alias.
   options?: { stripMedia?: boolean; stripReasoning?: boolean; toolOutputMaxChars?: number },
 ) {
   const result: UIMessage[] = []
