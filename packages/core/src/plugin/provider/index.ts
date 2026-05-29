@@ -19,6 +19,7 @@ import { LLMGatewayPlugin } from "./llmgateway"
 import { MistralPlugin } from "./mistral"
 import { NvidiaPlugin } from "./nvidia"
 import { OpenAIPlugin } from "./openai"
+import { SnowflakeCortexPlugin } from "./snowflake-cortex"
 import { OpenAICompatiblePlugin } from "./openai-compatible"
 import { OpencodePlugin } from "./opencode"
 import { OpenRouterPlugin } from "./openrouter"
@@ -53,6 +54,7 @@ export const ProviderPlugins = [
   MistralPlugin,
   NvidiaPlugin,
   OpencodePlugin,
+  SnowflakeCortexPlugin,
   OpenAICompatiblePlugin,
   OpenAIPlugin,
   OpenRouterPlugin,
