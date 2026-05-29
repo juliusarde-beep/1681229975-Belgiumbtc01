@@ -1,4 +1,4 @@
-import { Effect, Stream } from "effect"
+import { Effect, Fiber, Stream } from "effect"
 import os from "os"
 import { createWriteStream } from "node:fs"
 import * as Tool from "./tool"
@@ -438,6 +438,8 @@ export const ShellTool = Tool.define(
       let last = ""
       const list: Chunk[] = []
       let used = 0
+      let drained = 0
+      let processing = false
       let file = ""
       let sink: ReturnType<typeof createWriteStream> | undefined
       let cut = false
@@ -481,8 +483,9 @@ export const ShellTool = Tool.define(
           yield* Effect.addFinalizer(closeSink)
           const handle = yield* spawner.spawn(cmd(input.shell, input.command, input.cwd, input.env))
 
-          yield* Effect.forkScoped(
+          const output = yield* Effect.forkScoped(
             Stream.runForEach(Stream.decodeText(handle.all), (chunk) => {
+              processing = true
               const size = Buffer.byteLength(chunk, "utf-8")
               list.push({ text: chunk, size })
               used += size
@@ -517,6 +520,12 @@ export const ShellTool = Tool.define(
                         },
                       }),
                     ),
+                    Effect.ensuring(
+                      Effect.sync(() => {
+                        processing = false
+                        drained++
+                      }),
+                    ),
                   )
                 }
               }
@@ -526,7 +535,14 @@ export const ShellTool = Tool.define(
                   output: last,
                   description: input.description,
                 },
-              })
+              }).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    processing = false
+                    drained++
+                  }),
+                ),
+              )
             }),
           )
 
@@ -552,6 +568,26 @@ export const ShellTool = Tool.define(
           if (exit.kind === "timeout") {
             expired = true
             yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
+          }
+
+          if (exit.kind === "exit") {
+            // The process has exited, but output it already wrote may still be buffered
+            // in the OS pipe / Node streams. Join the reader so it drains to EOF: for a
+            // normal command this returns the instant the streams end (full output, no
+            // fixed delay). A detached child can hold the pipe open forever with no
+            // further output, so also stop once the reader has produced nothing for a
+            // full idle window. The window resets after every completely processed
+            // chunk (`drained`) and cannot settle while a chunk is still being written
+            // or reported (`processing`), so only an exited process with an idle pipe
+            // hits the bound.
+            const settle = Effect.gen(function* () {
+              let seen = -1
+              while (processing || drained !== seen) {
+                seen = drained
+                yield* Effect.sleep("500 millis")
+              }
+            })
+            yield* Effect.raceAll([Fiber.join(output).pipe(Effect.ignore), settle])
           }
 
           return exit.kind === "exit" ? exit.code : null
