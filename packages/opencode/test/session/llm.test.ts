@@ -13,6 +13,7 @@ import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { ModelsDev } from "@opencode-ai/core/models-dev"
 import { Plugin } from "@/plugin"
+import { MCP } from "@/mcp"
 import { ProviderID, ModelID } from "../../src/provider/schema"
 import { testEffect } from "../lib/effect"
 import type { Agent } from "../../src/agent/agent"
@@ -48,6 +49,10 @@ const openAIConfig = (model: ModelsDev.Provider["models"][string], baseURL: stri
 }
 
 const it = testEffect(Layer.mergeAll(LLM.defaultLayer, Provider.defaultLayer))
+const mcp = Layer.mock(MCP.Service)({
+  status: () => Effect.succeed({}),
+  serverInstructions: () => Effect.succeed({}),
+})
 
 // LLM.stream returns a Stream, not an Effect, so we can't use the serviceUse proxy.
 const drain = (input: LLM.StreamInput) => LLM.Service.use((svc) => svc.stream(input).pipe(Stream.runDrain))
@@ -74,6 +79,7 @@ function llmLayerWithExecutor(executor: Layer.Layer<RequestExecutor.Service>, fl
   return LLM.layer.pipe(
     Layer.provide(Auth.defaultLayer),
     Layer.provide(Config.defaultLayer),
+    Layer.provide(mcp),
     Layer.provide(Provider.defaultLayer),
     Layer.provide(Plugin.defaultLayer),
     Layer.provide(LLMClient.layer.pipe(Layer.provide(Layer.mergeAll(executor, WebSocketExecutor.layer)))),
@@ -1076,6 +1082,7 @@ describe("session.llm.stream", () => {
           LLM.layer.pipe(
             Layer.provide(Auth.defaultLayer),
             Layer.provide(Config.defaultLayer),
+            Layer.provide(mcp),
             Layer.provide(Provider.defaultLayer),
             Layer.provide(Plugin.defaultLayer),
             Layer.provide(failingNativeClient),
