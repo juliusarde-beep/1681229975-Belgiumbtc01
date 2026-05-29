@@ -40,6 +40,7 @@ import { Global } from "@opencode-ai/core/global"
 import { Effect, Layer, Option, Context, Schema, Types } from "effect"
 import { NonNegativeInt, optionalOmitUndefined } from "@opencode-ai/core/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import * as PathStorage from "@/util/path-storage"
 
 const log = Log.create({ service: "session" })
 
@@ -75,7 +76,7 @@ export function fromRow(row: SessionRow): Info {
     slug: row.slug,
     projectID: row.project_id,
     workspaceID: row.workspace_id ?? undefined,
-    directory: row.directory,
+    directory: PathStorage.toPlatform(row.directory),
     path: row.path ?? undefined,
     parentID: row.parent_id ?? undefined,
     title: row.title,
@@ -118,8 +119,8 @@ export function toRow(info: Info) {
     workspace_id: info.workspaceID,
     parent_id: info.parentID,
     slug: info.slug,
-    directory: info.directory,
-    path: info.path,
+    directory: PathStorage.absolute(info.directory),
+    path: info.path === undefined ? undefined : PathStorage.path(info.path),
     title: info.title,
     agent: info.agent,
     model: info.model,
@@ -155,7 +156,7 @@ function getForkedTitle(title: string): string {
 }
 
 function sessionPath(worktree: string, cwd: string) {
-  return path.relative(path.resolve(worktree), cwd).replaceAll("\\", "/")
+  return PathStorage.path(path.relative(path.resolve(worktree), cwd))
 }
 
 const Summary = Schema.Struct({
@@ -901,17 +902,18 @@ function* listByProject(
   }
   if (input.path !== undefined) {
     if (input.path) {
-      const conds = [eq(SessionTable.path, input.path), like(SessionTable.path, `${input.path}/%`)]
+      const path = PathStorage.path(input.path)
+      const conds = [eq(SessionTable.path, path), like(SessionTable.path, `${path}/%`)]
 
       conditions.push(
         input.directory
-          ? or(...conds, and(isNull(SessionTable.path), eq(SessionTable.directory, input.directory))!)!
+          ? or(...conds, and(isNull(SessionTable.path), eq(SessionTable.directory, PathStorage.absolute(input.directory)))!)!
           : or(...conds)!,
       )
     }
   } else if (input.scope !== "project" && !input.experimentalWorkspaces) {
     if (input.directory) {
-      conditions.push(eq(SessionTable.directory, input.directory))
+      conditions.push(eq(SessionTable.directory, PathStorage.absolute(input.directory)))
     }
   }
   if (input.roots) {
@@ -952,7 +954,7 @@ export function* listGlobal(input?: {
   const conditions: SQL[] = []
 
   if (input?.directory) {
-    conditions.push(eq(SessionTable.directory, input.directory))
+    conditions.push(eq(SessionTable.directory, PathStorage.absolute(input.directory)))
   }
   if (input?.roots) {
     conditions.push(isNull(SessionTable.parent_id))
@@ -998,7 +1000,7 @@ export function* listGlobal(input?: {
       projects.set(item.id, {
         id: item.id,
         name: item.name ?? undefined,
-        worktree: item.worktree,
+        worktree: PathStorage.toPlatform(item.worktree),
       })
     }
   }

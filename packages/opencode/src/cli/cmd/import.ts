@@ -11,6 +11,7 @@ import path from "path"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Effect, Schema } from "effect"
 import type { InstanceContext } from "@/project/instance-context"
+import * as PathStorage from "@/util/path-storage"
 
 const decodeMessageInfo = Schema.decodeUnknownSync(MessageV2.Info)
 const decodePart = Schema.decodeUnknownSync(MessageV2.Part)
@@ -172,7 +173,7 @@ const runImport = Effect.fn("Cli.import.body")(function* (file: string, ctx: Ins
     ...exportData.info,
     projectID: ctx.project.id,
     directory: ctx.directory,
-    path: path.relative(path.resolve(ctx.worktree), ctx.directory).replaceAll("\\", "/"),
+    path: PathStorage.path(path.relative(path.resolve(ctx.worktree), ctx.directory)),
   }) as Session.Info
   const row = Session.toRow(info)
   Database.use((db) =>

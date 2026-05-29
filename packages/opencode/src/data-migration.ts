@@ -5,6 +5,9 @@ import * as Log from "@opencode-ai/core/util/log"
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm"
 import { MessageTable, SessionTable } from "./session/session.sql"
 import type { SessionID } from "./session/schema"
+import { ProjectTable } from "./project/project.sql"
+import { EventTable } from "./sync/event.sql"
+import * as PathStorage from "./util/path-storage"
 
 export type Migration<R = never> = {
   name: string
@@ -21,6 +24,10 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const migrations: Migration[] = [
+      {
+        name: "normalize_storage_paths_to_forward_slashes",
+        run: Effect.sync(normalizeStoragePathRows),
+      },
       {
         name: "session_usage_from_messages",
         run: Effect.gen(function* () {
@@ -159,3 +166,59 @@ export const layer = Layer.effect(
 export const defaultLayer = layer
 
 export * as DataMigration from "./data-migration"
+
+function normalizeStoragePathRows() {
+  Database.transaction((db) => {
+    for (const row of db.select().from(ProjectTable).all()) {
+      const worktree = PathStorage.absolute(row.worktree)
+      const sandboxes = row.sandboxes.map(PathStorage.absolute)
+      if (worktree === row.worktree && sameList(sandboxes, row.sandboxes)) continue
+      db.update(ProjectTable)
+        .set({ worktree, sandboxes, time_updated: sql`${ProjectTable.time_updated}` })
+        .where(eq(ProjectTable.id, row.id))
+        .run()
+    }
+
+    for (const row of db.select().from(SessionTable).all()) {
+      const directory = PathStorage.absolute(row.directory)
+      const sessionPath = row.path === null ? null : PathStorage.path(row.path)
+      if (directory === row.directory && sessionPath === row.path) continue
+      db.update(SessionTable)
+        .set({ directory, path: sessionPath, time_updated: sql`${SessionTable.time_updated}` })
+        .where(eq(SessionTable.id, row.id))
+        .run()
+    }
+
+    for (const row of db
+      .select()
+      .from(EventTable)
+      .where(
+        sql`json_type(${EventTable.data}, '$.info.directory') = 'text' or json_type(${EventTable.data}, '$.info.path') = 'text'`,
+      )
+      .all()) {
+      const data = normalizeEventPathData(row.data)
+      if (data === row.data) continue
+      db.update(EventTable).set({ data }).where(eq(EventTable.id, row.id)).run()
+    }
+  })
+}
+
+function normalizeEventPathData(data: Record<string, unknown>) {
+  const info = object(data.info)
+  if (!info) return data
+
+  const directory = typeof info.directory === "string" ? PathStorage.absolute(info.directory) : info.directory
+  const eventPath = typeof info.path === "string" ? PathStorage.path(info.path) : info.path
+  if (directory === info.directory && eventPath === info.path) return data
+
+  return { ...data, info: { ...info, directory, path: eventPath } }
+}
+
+function object(input: unknown): Record<string, unknown> | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return
+  return input as Record<string, unknown>
+}
+
+function sameList(a: string[], b: string[]) {
+  return a.length === b.length && a.every((item, index) => item === b[index])
+}
